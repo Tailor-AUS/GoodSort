@@ -31,6 +31,7 @@ public class GoodSortDbContext(DbContextOptions<GoodSortDbContext> options) : Db
     public DbSet<BuildingSyndicate> BuildingSyndicates => Set<BuildingSyndicate>();
     public DbSet<BuildingSyndicateMember> BuildingSyndicateMembers => Set<BuildingSyndicateMember>();
     public DbSet<BuildingSyndicateMessage> BuildingSyndicateMessages => Set<BuildingSyndicateMessage>();
+    public DbSet<BuildingSyndicateMessageReport> BuildingSyndicateMessageReports => Set<BuildingSyndicateMessageReport>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -296,7 +297,7 @@ public class GoodSortDbContext(DbContextOptions<GoodSortDbContext> options) : Db
             e.HasIndex(b => b.RunStopId);
         });
 
-        // RunSettlementLedger — immutable per-run COEX 17.68¢ CRP ledger
+        // RunSettlementLedger — immutable per-run COEX 18.04¢ CRP ledger
         modelBuilder.Entity<RunSettlementLedger>(e =>
         {
             e.HasOne(l => l.Run)
@@ -379,6 +380,18 @@ public class GoodSortDbContext(DbContextOptions<GoodSortDbContext> options) : Db
 
             e.HasIndex(m => new { m.SyndicateId, m.CreatedAt });
             e.HasIndex(m => m.Flagged);
+        });
+
+        modelBuilder.Entity<BuildingSyndicateMessageReport>(e =>
+        {
+            e.HasKey(r => new { r.MessageId, r.MemberId });
+
+            e.HasOne(r => r.Message)
+                .WithMany()
+                .HasForeignKey(r => r.MessageId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            e.HasIndex(r => r.MemberId);
         });
 
         // Seed default pricing config (static CreatedAt)

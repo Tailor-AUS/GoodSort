@@ -10,7 +10,7 @@ public static class HouseholdCredit
 {
     public const int CentsPerContainer = 8;
     // Neighbour referrals earn Good Sort Points only (0¢ cash override, 0¢ signup bonus)
-    // so unit economics preserve +6.68¢/can margin under COEX CRP and zero cash burn pre-CCA.
+    // so unit economics preserve +7.04¢/can margin under COEX CRP and zero cash burn pre-CCA.
     public const int ReferralCommissionCentsPerContainer = 0;
     public const int ReferralSignupBonusPoints = 100;
     public const int ReferralPointsPerContainer = 1;

@@ -262,6 +262,24 @@ namespace GoodSort.Api.Migrations
                     b.ToTable("BuildingSyndicateMessages");
                 });
 
+            modelBuilder.Entity("GoodSort.Api.Data.Entities.BuildingSyndicateMessageReport", b =>
+                {
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("MemberId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("MessageId", "MemberId");
+
+                    b.HasIndex("MemberId");
+
+                    b.ToTable("BuildingSyndicateMessageReports");
+                });
+
             modelBuilder.Entity("GoodSort.Api.Data.Entities.Collection", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1658,6 +1676,17 @@ namespace GoodSort.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("Syndicate");
+                });
+
+            modelBuilder.Entity("GoodSort.Api.Data.Entities.BuildingSyndicateMessageReport", b =>
+                {
+                    b.HasOne("GoodSort.Api.Data.Entities.BuildingSyndicateMessage", "Message")
+                        .WithMany()
+                        .HasForeignKey("MessageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Message");
                 });
 
             modelBuilder.Entity("GoodSort.Api.Data.Entities.Collection", b =>

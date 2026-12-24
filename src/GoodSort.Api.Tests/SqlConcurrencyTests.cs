@@ -1,5 +1,6 @@
 using GoodSort.Api.Data;
 using GoodSort.Api.Data.Entities;
+using GoodSort.Api.Endpoints;
 using GoodSort.Api.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -526,5 +527,197 @@ public class SqlConcurrencyTests : IClassFixture<SqlServerFixture>
         var run = await check.Runs.AsNoTracking().FirstAsync(r => r.Id == runId);
         Assert.Equal("available", run.Status);
         Assert.Null(run.RunnerId);
+    }
+
+    [SkippableFact]
+    public async Task Concurrent_syndicate_reports_from_same_member_increment_flag_count_once()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var authorProfile = await _sql.SeedProfile(0);
+        var reporterProfile = await _sql.SeedProfile(0);
+        Guid messageId;
+        Guid reporterMemberId;
+
+        await using (var seed = _sql.NewContext())
+        {
+            var syn = new BuildingSyndicate
+            {
+                BuildingKey = $"100 test st|sub-{Guid.NewGuid():N}",
+                DisplayName = "100 Test St",
+                Suburb = "MOOROOKA",
+                Status = SyndicateStatuses.Official,
+            };
+            var author = new BuildingSyndicateMember
+            {
+                Syndicate = syn,
+                ProfileId = authorProfile,
+                AnonHandle = "Sorter #1",
+                Role = SyndicateRoles.Captain,
+                Status = SyndicateMemberStatuses.Approved,
+            };
+            var reporter = new BuildingSyndicateMember
+            {
+                Syndicate = syn,
+                ProfileId = reporterProfile,
+                AnonHandle = "Sorter #2",
+                Role = SyndicateRoles.Member,
+                Status = SyndicateMemberStatuses.Approved,
+            };
+            var msg = new BuildingSyndicateMessage
+            {
+                Syndicate = syn,
+                MemberId = author.Id,
+                AnonHandle = author.AnonHandle,
+                Kind = "chat",
+                Body = "Bags in lobby.",
+            };
+            seed.BuildingSyndicates.Add(syn);
+            seed.BuildingSyndicateMembers.AddRange(author, reporter);
+            seed.BuildingSyndicateMessages.Add(msg);
+            await seed.SaveChangesAsync();
+            messageId = msg.Id;
+            reporterMemberId = reporter.Id;
+        }
+
+        var results = await Concurrently(Concurrency, db =>
+            BuildingSyndicateEndpoints.TryReportMessageAsync(db, messageId, reporterMemberId));
+
+        Assert.Equal(1, results.Count(r => !r.Duplicate));
+
+        await using var check = _sql.NewContext();
+        var finalMsg = await check.BuildingSyndicateMessages.AsNoTracking().FirstAsync(m => m.Id == messageId);
+        Assert.Equal(1, finalMsg.FlagCount);
+        Assert.False(finalMsg.Hidden);
+        Assert.Equal(1, await check.BuildingSyndicateMessageReports.AsNoTracking()
+            .CountAsync(r => r.MessageId == messageId && r.MemberId == reporterMemberId));
+    }
+
+    [SkippableFact]
+    public async Task Concurrent_syndicate_approvals_emit_single_join_message()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var captainProfile = await _sql.SeedProfile(0);
+        var pendingProfile = await _sql.SeedProfile(0);
+        Guid syndicateId;
+        Guid pendingMemberId;
+
+        await using (var seed = _sql.NewContext())
+        {
+            var syn = new BuildingSyndicate
+            {
+                BuildingKey = $"101 test st|sub-{Guid.NewGuid():N}",
+                DisplayName = "101 Test St",
+                Suburb = "ANNERLEY",
+                Status = SyndicateStatuses.Detected,
+            };
+            var captain = new BuildingSyndicateMember
+            {
+                Syndicate = syn,
+                ProfileId = captainProfile,
+                AnonHandle = "Sorter #1",
+                Role = SyndicateRoles.Captain,
+                Status = SyndicateMemberStatuses.Approved,
+            };
+            var pending = new BuildingSyndicateMember
+            {
+                Syndicate = syn,
+                ProfileId = pendingProfile,
+                AnonHandle = "Sorter #2",
+                Role = SyndicateRoles.Member,
+                Status = SyndicateMemberStatuses.Pending,
+            };
+            seed.BuildingSyndicates.Add(syn);
+            seed.BuildingSyndicateMembers.AddRange(captain, pending);
+            await seed.SaveChangesAsync();
+            syndicateId = syn.Id;
+            pendingMemberId = pending.Id;
+        }
+
+        var results = await Concurrently(Concurrency, db =>
+            BuildingSyndicateEndpoints.TryDecideMemberAsync(
+                db, syndicateId, captainProfile, isAdmin: false, pendingMemberId, "approve"));
+
+        Assert.All(results, r => Assert.True(r.Ok));
+
+        await using var check = _sql.NewContext();
+        var joinMsgs = await check.BuildingSyndicateMessages.AsNoTracking()
+            .CountAsync(m => m.SyndicateId == syndicateId && m.Body == "Sorter #2 joined the building syndicate.");
+        Assert.Equal(1, joinMsgs);
+    }
+
+    [SkippableFact]
+    public async Task Concurrent_mutual_captain_rejections_always_leave_at_least_one_captain()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var capAProfile = await _sql.SeedProfile(0);
+        var capBProfile = await _sql.SeedProfile(0);
+        Guid syndicateId;
+        Guid capAMemberId;
+        Guid capBMemberId;
+
+        await using (var seed = _sql.NewContext())
+        {
+            var syn = new BuildingSyndicate
+            {
+                BuildingKey = $"102 test st|sub-{Guid.NewGuid():N}",
+                DisplayName = "102 Test St",
+                Suburb = "TARRAGINDI",
+                Status = SyndicateStatuses.Official,
+            };
+            var capA = new BuildingSyndicateMember
+            {
+                Syndicate = syn,
+                ProfileId = capAProfile,
+                AnonHandle = "Sorter #1",
+                Role = SyndicateRoles.Captain,
+                Status = SyndicateMemberStatuses.Approved,
+            };
+            var capB = new BuildingSyndicateMember
+            {
+                Syndicate = syn,
+                ProfileId = capBProfile,
+                AnonHandle = "Sorter #2",
+                Role = SyndicateRoles.Captain,
+                Status = SyndicateMemberStatuses.Approved,
+            };
+            seed.BuildingSyndicates.Add(syn);
+            seed.BuildingSyndicateMembers.AddRange(capA, capB);
+            await seed.SaveChangesAsync();
+            syndicateId = syn.Id;
+            capAMemberId = capA.Id;
+            capBMemberId = capB.Id;
+        }
+
+        using var gate = new SemaphoreSlim(0, 2);
+        var taskA = Task.Run(async () =>
+        {
+            await using var db = _sql.NewContext();
+            await gate.WaitAsync();
+            return await BuildingSyndicateEndpoints.TryDecideMemberAsync(
+                db, syndicateId, capAProfile, isAdmin: false, capBMemberId, "reject");
+        });
+        var taskB = Task.Run(async () =>
+        {
+            await using var db = _sql.NewContext();
+            await gate.WaitAsync();
+            return await BuildingSyndicateEndpoints.TryDecideMemberAsync(
+                db, syndicateId, capBProfile, isAdmin: false, capAMemberId, "reject");
+        });
+
+        await Task.Delay(150);
+        gate.Release(2);
+        var outcomes = await Task.WhenAll(taskA, taskB);
+
+        Assert.Equal(1, outcomes.Count(o => o.Ok));
+
+        await using var check = _sql.NewContext();
+        var remainingCaptains = await check.BuildingSyndicateMembers.AsNoTracking()
+            .CountAsync(m => m.SyndicateId == syndicateId
+                && m.Status == SyndicateMemberStatuses.Approved
+                && m.Role == SyndicateRoles.Captain);
+        Assert.Equal(1, remainingCaptains);
     }
 }

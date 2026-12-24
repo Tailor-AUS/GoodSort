@@ -125,7 +125,7 @@ public static class CrpSettlement
         var safeContainers = Math.Max(0, verifiedContainers);
         var refundBp = safeContainers * CoexRefundBpPerContainer;
         var handlingBp = safeContainers * CoexHandlingFeeBpPerContainer;
-        var proFormaGrossBp = refundBp + handlingBp; // 17.68¢ / can
+        var proFormaGrossBp = refundBp + handlingBp; // 18.04¢ / can
         var grossBp = crpActive ? proFormaGrossBp : refundBp;
 
         var totalPayoutCents = householdPayoutCents + containerMafiaCents + runnerPayoutCents;

@@ -4558,6 +4558,10 @@ app.MapDelete("/api/profiles/{id:guid}", async (HttpContext ctx, Guid id, GoodSo
             .Where(m => m.MemberId.HasValue && memberIds.Contains(m.MemberId.Value))
             .ToListAsync();
         foreach (var msg in memberMsgs) msg.MemberId = null;
+        var memberReports = await db.BuildingSyndicateMessageReports
+            .Where(r => memberIds.Contains(r.MemberId))
+            .ToListAsync();
+        db.BuildingSyndicateMessageReports.RemoveRange(memberReports);
         db.BuildingSyndicateMembers.RemoveRange(syndicateMemberships);
     }
 
@@ -6517,6 +6521,7 @@ app.MapPost("/api/admin/reset-baseline", async (HttpContext ctx, AdminResetBasel
         db.GrowthEvents.RemoveRange(await db.GrowthEvents.ToListAsync());
         db.OtpCodes.RemoveRange(await db.OtpCodes.ToListAsync());
         db.Bins.RemoveRange(await db.Bins.ToListAsync());
+        db.BuildingSyndicateMessageReports.RemoveRange(await db.BuildingSyndicateMessageReports.ToListAsync());
         db.BuildingSyndicateMessages.RemoveRange(await db.BuildingSyndicateMessages.ToListAsync());
         db.BuildingSyndicateMembers.RemoveRange(await db.BuildingSyndicateMembers.ToListAsync());
         db.BuildingSyndicates.RemoveRange(await db.BuildingSyndicates.ToListAsync());
