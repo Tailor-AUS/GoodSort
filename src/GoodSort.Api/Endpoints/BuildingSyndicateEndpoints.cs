@@ -991,17 +991,25 @@ public static class BuildingSyndicateEndpoints
     private static async Task AcquireSyndicateLockAsync(GoodSortDbContext db, Guid syndicateId, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        try
-        {
-            await db.BuildingSyndicates
-                .Where(s => s.Id == syndicateId)
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.UpdatedAt, now), ct);
-        }
-        catch (InvalidOperationException)
+        if (IsInMemory(db))
         {
             var syn = await db.BuildingSyndicates.FirstOrDefaultAsync(s => s.Id == syndicateId, ct);
             if (syn is not null) syn.UpdatedAt = now;
+            return;
         }
+
+        // UPDLOCK + ROWLOCK holds a mutually-exclusive update lock until the
+        // surrounding transaction commits or rolls back, even if two calls land
+        // on the exact same DateTime.UtcNow tick.
+        await db.BuildingSyndicates
+            .FromSqlInterpolated($"SELECT * FROM [BuildingSyndicates] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {syndicateId}")
+            .AsNoTracking()
+            .Select(s => s.Id)
+            .FirstOrDefaultAsync(ct);
+
+        await db.BuildingSyndicates
+            .Where(s => s.Id == syndicateId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.UpdatedAt, now), ct);
     }
 
     private static async Task<bool> AcquireMessageLockAsync(
@@ -1010,19 +1018,29 @@ public static class BuildingSyndicateEndpoints
         Guid? syndicateId,
         CancellationToken ct)
     {
-        try
-        {
-            var q = db.BuildingSyndicateMessages.Where(m => m.Id == messageId);
-            if (syndicateId is Guid sid) q = q.Where(m => m.SyndicateId == sid);
-            var rows = await q.ExecuteUpdateAsync(s => s.SetProperty(m => m.Flagged, m => m.Flagged), ct);
-            return rows > 0;
-        }
-        catch (InvalidOperationException)
+        if (IsInMemory(db))
         {
             var q = db.BuildingSyndicateMessages.AsNoTracking().Where(m => m.Id == messageId);
             if (syndicateId is Guid sid) q = q.Where(m => m.SyndicateId == sid);
             return await q.AnyAsync(ct);
         }
+
+        // Acquire a genuine transaction-scoped SQL Server row lock (UPDLOCK, ROWLOCK)
+        // rather than a same-value UPDATE so concurrent reports and admin
+        // restore/clear_flag resets strictly serialise until COMMIT.
+        var lockedId = syndicateId is Guid sId
+            ? await db.BuildingSyndicateMessages
+                .FromSqlInterpolated($"SELECT * FROM [BuildingSyndicateMessages] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {messageId} AND [SyndicateId] = {sId}")
+                .AsNoTracking()
+                .Select(m => (Guid?)m.Id)
+                .FirstOrDefaultAsync(ct)
+            : await db.BuildingSyndicateMessages
+                .FromSqlInterpolated($"SELECT * FROM [BuildingSyndicateMessages] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {messageId}")
+                .AsNoTracking()
+                .Select(m => (Guid?)m.Id)
+                .FirstOrDefaultAsync(ct);
+
+        return lockedId.HasValue;
     }
 
     private static async Task<object> BuildAnonymousSyndicatePayloadAsync(
