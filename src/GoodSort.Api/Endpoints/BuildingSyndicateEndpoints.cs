@@ -1,6 +1,7 @@
 using GoodSort.Api.Data;
 using GoodSort.Api.Data.Entities;
 using GoodSort.Api.Services;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace GoodSort.Api.Endpoints;
@@ -588,40 +589,19 @@ public static class BuildingSyndicateEndpoints
         }).RequireAuthorization(AuthHelpers.AdminPolicy);
 
         app.MapPost("/api/admin/syndicates/{id:guid}/messages/{messageId:guid}/moderate", async (
+            HttpContext ctx,
             Guid id,
             Guid messageId,
             AdminModerateMessageRequest req,
             GoodSortDbContext db) =>
         {
-            var msg = await db.BuildingSyndicateMessages
-                .FirstOrDefaultAsync(m => m.Id == messageId && m.SyndicateId == id);
-            if (msg is null) return Results.NotFound();
-
             var action = (req.Action ?? "").Trim().ToLowerInvariant();
-            switch (action)
-            {
-                case "hide":
-                    msg.Hidden = true;
-                    break;
-                case "restore":
-                    msg.Hidden = false;
-                    msg.Flagged = false;
-                    msg.FlagCount = 0;
-                    db.BuildingSyndicateMessageReports.RemoveRange(
-                        await db.BuildingSyndicateMessageReports.Where(r => r.MessageId == msg.Id).ToListAsync());
-                    break;
-                case "clear_flag":
-                    msg.Flagged = false;
-                    msg.FlagCount = 0;
-                    db.BuildingSyndicateMessageReports.RemoveRange(
-                        await db.BuildingSyndicateMessageReports.Where(r => r.MessageId == msg.Id).ToListAsync());
-                    break;
-                default:
-                    return Results.BadRequest(new { error = "Action must be hide, restore, or clear_flag." });
-            }
+            if (action is not ("hide" or "restore" or "clear_flag"))
+                return Results.BadRequest(new { error = "Action must be hide, restore, or clear_flag." });
 
-            await db.SaveChangesAsync();
-            return Results.Ok(new { msg.Id, msg.Hidden, msg.Flagged, msg.FlagCount });
+            var outcome = await TryModerateMessageAsync(db, id, messageId, action, ctx.RequestAborted);
+            if (outcome is null) return Results.NotFound();
+            return Results.Ok(new { outcome.Id, outcome.Hidden, outcome.Flagged, outcome.FlagCount });
         }).RequireAuthorization(AuthHelpers.AdminPolicy);
     }
 
@@ -772,6 +752,10 @@ public static class BuildingSyndicateEndpoints
     {
         Task<MemberDecisionOutcome> Run() => Atomic.RunAsync(db, async () =>
         {
+            // Always start each execution-strategy attempt with an empty tracker
+            // so a transient SQL retry never reuses stale entity state from a
+            // rolled-back attempt.
+            db.ChangeTracker.Clear();
             await AcquireSyndicateLockAsync(db, syndicateId, ct);
 
             var actor = await db.BuildingSyndicateMembers
@@ -836,11 +820,77 @@ public static class BuildingSyndicateEndpoints
             : Run();
     }
 
+    public sealed record ModerationOutcome(Guid Id, bool Hidden, bool Flagged, int FlagCount);
+
+    /// <summary>
+    /// Serialises admin moderation resets against concurrent member reports by
+    /// locking the message row inside an atomic transaction and bulk-deleting
+    /// all report receipts via ExecuteDeleteAsync before resetting FlagCount.
+    /// </summary>
+    public static Task<ModerationOutcome?> TryModerateMessageAsync(
+        GoodSortDbContext db,
+        Guid syndicateId,
+        Guid messageId,
+        string action,
+        CancellationToken ct = default)
+    {
+        Task<ModerationOutcome?> Run() => Atomic.RunAsync(db, async () =>
+        {
+            db.ChangeTracker.Clear();
+            var locked = await AcquireMessageLockAsync(db, messageId, syndicateId, ct);
+            if (!locked) return null;
+
+            if (action is "restore" or "clear_flag")
+            {
+                try
+                {
+                    await db.BuildingSyndicateMessageReports
+                        .Where(r => r.MessageId == messageId)
+                        .ExecuteDeleteAsync(ct);
+                }
+                catch (InvalidOperationException)
+                {
+                    var reports = await db.BuildingSyndicateMessageReports
+                        .Where(r => r.MessageId == messageId)
+                        .ToListAsync(ct);
+                    db.BuildingSyndicateMessageReports.RemoveRange(reports);
+                }
+            }
+
+            var msg = await db.BuildingSyndicateMessages
+                .FirstOrDefaultAsync(m => m.Id == messageId && m.SyndicateId == syndicateId, ct);
+            if (msg is null) return null;
+
+            switch (action)
+            {
+                case "hide":
+                    msg.Hidden = true;
+                    break;
+                case "restore":
+                    msg.Hidden = false;
+                    msg.Flagged = false;
+                    msg.FlagCount = 0;
+                    break;
+                case "clear_flag":
+                    msg.Flagged = false;
+                    msg.FlagCount = 0;
+                    break;
+            }
+
+            await db.SaveChangesAsync(ct);
+            return new ModerationOutcome(msg.Id, msg.Hidden, msg.Flagged, msg.FlagCount);
+        }, ct);
+
+        return IsInMemory(db)
+            ? StatusClaim.WithUserGateAsync(messageId, Run, ct)
+            : Run();
+    }
+
     /// <summary>
     /// Durably records a per-member message report via composite PK
-    /// (MessageId, MemberId) inside a single transaction alongside the FlagCount
-    /// increment, guaranteeing one report per member across restarts and
-    /// container replicas and rolling back cleanly if persistence fails.
+    /// (MessageId, MemberId) inside a single locked transaction alongside the
+    /// FlagCount increment, guaranteeing one report per member across restarts
+    /// and container replicas while letting transient SQL failures retry cleanly.
     /// </summary>
     public static Task<(bool Duplicate, bool Hidden)> TryReportMessageAsync(
         GoodSortDbContext db,
@@ -850,6 +900,11 @@ public static class BuildingSyndicateEndpoints
     {
         Task<(bool Duplicate, bool Hidden)> Run() => Atomic.RunAsync(db, async () =>
         {
+            db.ChangeTracker.Clear();
+            // Lock the message row first so concurrent reports and admin
+            // moderation resets (restore / clear_flag) strictly serialise.
+            await AcquireMessageLockAsync(db, messageId, syndicateId: null, ct);
+
             if (await db.BuildingSyndicateMessageReports.AsNoTracking()
                     .AnyAsync(r => r.MessageId == messageId && r.MemberId == reporterMemberId, ct))
             {
@@ -870,7 +925,16 @@ public static class BuildingSyndicateEndpoints
             {
                 await db.SaveChangesAsync(ct);
             }
-            catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException or ArgumentException)
+            catch (DbUpdateException ex) when (IsDuplicateKeyViolation(ex))
+            {
+                db.ChangeTracker.Clear();
+                var currentHidden = await db.BuildingSyndicateMessages.AsNoTracking()
+                    .Where(m => m.Id == messageId)
+                    .Select(m => m.Hidden)
+                    .FirstOrDefaultAsync(ct);
+                return (true, currentHidden);
+            }
+            catch (Exception ex) when (IsInMemory(db) && ex is ArgumentException or InvalidOperationException)
             {
                 db.ChangeTracker.Clear();
                 var currentHidden = await db.BuildingSyndicateMessages.AsNoTracking()
@@ -904,11 +968,21 @@ public static class BuildingSyndicateEndpoints
                 .Select(m => m.Hidden)
                 .FirstOrDefaultAsync(ct);
             return (false, updatedHidden);
-        });
+        }, ct);
 
         return IsInMemory(db)
             ? StatusClaim.WithUserGateAsync(messageId, Run, ct)
             : Run();
+    }
+
+    private static bool IsDuplicateKeyViolation(DbUpdateException ex)
+    {
+        for (Exception? cur = ex.InnerException; cur is not null; cur = cur.InnerException)
+        {
+            if (cur is SqlException sqlEx && (sqlEx.Number == 2627 || sqlEx.Number == 2601))
+                return true;
+        }
+        return false;
     }
 
     private static bool IsInMemory(GoodSortDbContext db) =>
@@ -927,6 +1001,27 @@ public static class BuildingSyndicateEndpoints
         {
             var syn = await db.BuildingSyndicates.FirstOrDefaultAsync(s => s.Id == syndicateId, ct);
             if (syn is not null) syn.UpdatedAt = now;
+        }
+    }
+
+    private static async Task<bool> AcquireMessageLockAsync(
+        GoodSortDbContext db,
+        Guid messageId,
+        Guid? syndicateId,
+        CancellationToken ct)
+    {
+        try
+        {
+            var q = db.BuildingSyndicateMessages.Where(m => m.Id == messageId);
+            if (syndicateId is Guid sid) q = q.Where(m => m.SyndicateId == sid);
+            var rows = await q.ExecuteUpdateAsync(s => s.SetProperty(m => m.Flagged, m => m.Flagged), ct);
+            return rows > 0;
+        }
+        catch (InvalidOperationException)
+        {
+            var q = db.BuildingSyndicateMessages.AsNoTracking().Where(m => m.Id == messageId);
+            if (syndicateId is Guid sid) q = q.Where(m => m.SyndicateId == sid);
+            return await q.AnyAsync(ct);
         }
     }
 
