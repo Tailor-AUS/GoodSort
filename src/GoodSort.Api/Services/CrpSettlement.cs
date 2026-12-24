@@ -8,27 +8,33 @@ namespace GoodSort.Api.Services;
 /// Full-scale COEX Secondary-Sorted Container Refund Point (CRP) unit economics
 /// and 4-stream QR bag tag helpers.
 ///
-/// Under a COEX Container Collection Agreement (CCA) in SEQ:
+/// Under a COEX Container Collection Agreement (CCA) in SEQ (1 July 2026 SEQ Rate Card):
 ///   - 10.00¢/container (1000 bp) scheme refund reimbursement
-///   -  7.68¢/container ( 768 bp) secondary-sorted CRP handling fee
-///   = 17.68¢/container (1768 bp) gross COEX revenue
+///   -  8.04¢/container ( 804 bp) secondary-sorted CRP handling fee
+///   = 18.04¢/container (1804 bp) gross COEX revenue
 ///
 /// Full-scale payout stack:
 ///   -  8.00¢/container Sorter household payout
 ///   -  0.00¢/container Neighbour referral cash override (points-only: +100 PTS join, +1 PT/can)
 ///   -  3.00¢/container Suburb Runner collection payout
-///   = +6.68¢/container (+668 bp) net GoodSort margin.
+///   = +7.04¢/container (+704 bp) net GoodSort margin.
 /// </summary>
 public static class CrpSettlement
 {
     public const long CoexRefundBpPerContainer = 1000;       // 10.00¢
-    public const long CoexHandlingFeeBpPerContainer = 768;   //  7.68¢
-    public const long CoexGrossBpPerContainer = 1768;        // 17.68¢
+    public const long CoexHandlingFeeBpPerContainer = 804;   //  8.04¢ (1 July 2026 SEQ Rate Card)
+    public const long CoexGrossBpPerContainer = 1804;        // 18.04¢
+
+    public const decimal CoexRefundCents = CoexRefundBpPerContainer / 100m;
+    public const decimal CoexHandlingFeeCents = CoexHandlingFeeBpPerContainer / 100m;
+    public const decimal CoexGrossCents = CoexGrossBpPerContainer / 100m;
 
     public const int CrpHouseholdCentsPerContainer = 8;
     public const int PreCrpHouseholdCentsPerContainer = HouseholdCredit.CentsPerContainer; // 8¢
     public const int ContainerMafiaCentsPerContainer = HouseholdCredit.ReferralCommissionCentsPerContainer; // 0¢ (points-only)
     public const int CrpRunnerTargetCentsPerContainer = 3;
+    public const decimal ProFormaNetMarginCents =
+        CoexGrossCents - CrpHouseholdCentsPerContainer - ContainerMafiaCentsPerContainer - CrpRunnerTargetCentsPerContainer;
 
     private const string CrockfordAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 

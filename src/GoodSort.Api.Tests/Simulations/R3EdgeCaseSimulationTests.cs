@@ -25,6 +25,7 @@ namespace GoodSort.Api.Tests.Simulations;
 /// - Noah: Public bin commuter geofence validation.
 /// - Mal: Adversarial replay attacker (duplicate tokens, identical & near-duplicate photos within 24h).
 /// </summary>
+[Collection("simulation")]
 public class R3EdgeCaseSimulationTests : IDisposable
 {
     private readonly JourneySimulationHost _host;

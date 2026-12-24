@@ -22,6 +22,7 @@ namespace GoodSort.Api.Tests.Simulations;
 /// 6. Household registration with waitlist placement and orphan scan backfill (/api/households)
 /// 7. Post-onboarding profile inspection (/api/profiles/{id})
 /// </summary>
+[Collection("simulation")]
 public class R1FirstTimeJourneySimulationTests : IDisposable
 {
     private readonly JourneySimulationHost _host;

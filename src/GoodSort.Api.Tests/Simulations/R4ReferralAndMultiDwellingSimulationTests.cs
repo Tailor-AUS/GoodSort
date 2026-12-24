@@ -35,6 +35,7 @@ namespace GoodSort.Api.Tests.Simulations;
 ///      from the 1,000-container residential volume run trigger.
 ///    - Invariant: Referrer earns +100 non-cash Good Sort Points (0¢ cash) upon unit complex registration.
 /// </summary>
+[Collection("simulation")]
 public class R4ReferralAndMultiDwellingSimulationTests : IDisposable
 {
     private readonly JourneySimulationHost _host;

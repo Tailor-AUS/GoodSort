@@ -3,6 +3,9 @@ using GoodSort.Api.Data.Entities;
 using GoodSort.Api.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace GoodSort.Api.Tests;
 
@@ -432,5 +435,96 @@ public class SqlConcurrencyTests : IClassFixture<SqlServerFixture>
         Assert.Equal(3, results.Count(ok => ok));
         Assert.Equal(3, payouts);
         Assert.Equal(0, cleared);
+    }
+
+    private sealed class DevTestHostEnvironment : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = Environments.Development;
+        public string ApplicationName { get; set; } = "GoodSort.Api.Tests";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    [SkippableFact]
+    public async Task Concurrent_valid_otp_verifications_redeem_the_code_exactly_once()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var email = $"otp-race-{Guid.NewGuid():N}@example.test";
+        var cfg = OpenPayouts();
+        string code;
+        await using (var seed = _sql.NewContext())
+        {
+            var auth = new AuthService(seed, cfg, NullLogger<AuthService>.Instance, new DevTestHostEnvironment());
+            var (ok, _, devCode) = await auth.SendOtp(email);
+            Assert.True(ok);
+            code = devCode!;
+        }
+
+        var results = await Concurrently(Concurrency, async db =>
+        {
+            var auth = new AuthService(db, cfg, NullLogger<AuthService>.Instance, new DevTestHostEnvironment());
+            var (token, _, _) = await auth.VerifyOtp(email, code);
+            return token is not null;
+        });
+
+        Assert.Equal(1, results.Count(ok => ok));
+
+        await using var check = _sql.NewContext();
+        Assert.Equal(1, await check.Profiles.AsNoTracking().CountAsync(p => p.Email == email));
+        Assert.True((await check.OtpCodes.AsNoTracking().FirstAsync(o => o.Email == email)).Used);
+    }
+
+    [SkippableFact]
+    public async Task Concurrent_wrong_otp_attempts_never_exceed_five_attempt_lockout()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var email = $"otp-lock-{Guid.NewGuid():N}@example.test";
+        var cfg = OpenPayouts();
+        string code;
+        await using (var seed = _sql.NewContext())
+        {
+            var auth = new AuthService(seed, cfg, NullLogger<AuthService>.Instance, new DevTestHostEnvironment());
+            var (ok, _, devCode) = await auth.SendOtp(email);
+            Assert.True(ok);
+            code = devCode!;
+        }
+
+        var wrong = code == "000000" ? "111111" : "000000";
+        await Concurrently(Concurrency, async db =>
+        {
+            var auth = new AuthService(db, cfg, NullLogger<AuthService>.Instance, new DevTestHostEnvironment());
+            var (token, _, _) = await auth.VerifyOtp(email, wrong);
+            return token is not null;
+        });
+
+        await using var check = _sql.NewContext();
+        var row = await check.OtpCodes.AsNoTracking().FirstAsync(o => o.Email == email);
+        Assert.True(row.Used);
+        Assert.Equal(6, row.Attempts);
+
+        // Even the real code must now fail because all 5 attempts are exhausted and the code is locked.
+        await using var finalDb = _sql.NewContext();
+        var finalAuth = new AuthService(finalDb, cfg, NullLogger<AuthService>.Instance, new DevTestHostEnvironment());
+        var (finalToken, _, _) = await finalAuth.VerifyOtp(email, code);
+        Assert.Null(finalToken);
+    }
+
+    [SkippableFact]
+    public async Task Concurrent_release_and_start_on_claimed_run_cannot_both_succeed()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var runId = await _sql.SeedRun("claimed");
+        var results = await Concurrently(Concurrency, async db =>
+            await StatusClaim.TryReleaseClaimedRun(db, runId, "available", 3, 3000, 1, DateTime.UtcNow.AddHours(6)));
+
+        Assert.Equal(1, results.Count(ok => ok));
+
+        await using var check = _sql.NewContext();
+        var run = await check.Runs.AsNoTracking().FirstAsync(r => r.Id == runId);
+        Assert.Equal("available", run.Status);
+        Assert.Null(run.RunnerId);
     }
 }

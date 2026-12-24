@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace GoodSort.Api.Tests.Simulations;
 
+[Collection("simulation")]
 public class ChallengerVerificationTests : IDisposable
 {
     private readonly JourneySimulationHost _host;

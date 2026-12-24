@@ -68,6 +68,13 @@ public static class SingletonLease
                     .SetProperty(l => l.Holder, me)
                     .SetProperty(l => l.ExpiresAt, until), ct);
             if (taken > 0) return true;
+
+            // Row already exists and is actively held by another replica.
+            // Return cleanly instead of falling through to INSERT + PK violation
+            // spam in production logs; initial-creation races still converge on
+            // the primary key below.
+            if (await db.Set<SingletonLeaseRow>().AsNoTracking().AnyAsync(l => l.Name == name, ct))
+                return false;
         }
         catch (InvalidOperationException)
         {

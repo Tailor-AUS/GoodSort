@@ -44,17 +44,17 @@ public class CrpWorkflowAndMarketplaceTests : IClassFixture<CrpWorkflowAndMarket
     }
 
     [Fact]
-    public void Crp_ledger_calculates_exact_17_68c_unit_economics_in_basis_points()
+    public void Crp_ledger_calculates_exact_18_04c_unit_economics_in_basis_points()
     {
-        // 1,000 containers under COEX SEQ Secondary-Sorted CRP:
-        //   COEX Gross In: 1,000 * 17.68¢ = $176.80 (1,768,000 bp)
+        // 1,000 containers under COEX 1 July 2026 SEQ Secondary-Sorted CRP Rate Card:
+        //   COEX Gross In: 1,000 * 18.04¢ = $180.40 (1,804,000 bp)
         //     - Refund:    1,000 * 10.00¢ = $100.00 (1,000,000 bp)
-        //     - Handling:  1,000 *  7.68¢ =  $76.80 (  768,000 bp)
+        //     - Handling:  1,000 *  8.04¢ =  $80.40 (  804,000 bp)
         //   Payouts Out:
         //     - Sorter:    1,000 * 10.00¢ = $100.00 (10,000¢)
         //     - Mafia:     1,000 *  1.00¢ =  $10.00 ( 1,000¢)
         //     - Runner:    1,000 *  3.00¢ =  $30.00 ( 3,000¢)
-        //   Net Margin:    +$36.80 (+3.68¢/can = 368,000 bp)
+        //   Net Margin:    +$40.40 (+4.04¢/can = 404,000 bp)
         var ledger = CrpSettlement.BuildLedger(
             runId: Guid.NewGuid(),
             areaName: "MOOROOKA",
@@ -69,13 +69,13 @@ public class CrpWorkflowAndMarketplaceTests : IClassFixture<CrpWorkflowAndMarket
 
         Assert.Equal("coex_crp", ledger.SettlementMode);
         Assert.Equal(1_000_000L, ledger.CoexRefundBasisPoints);
-        Assert.Equal(768_000L, ledger.CoexHandlingFeeBasisPoints);
-        Assert.Equal(1_768_000L, ledger.GrossRevenueBasisPoints);
+        Assert.Equal(804_000L, ledger.CoexHandlingFeeBasisPoints);
+        Assert.Equal(1_804_000L, ledger.GrossRevenueBasisPoints);
         Assert.Equal(14_000, ledger.TotalPayoutCents);
-        Assert.Equal(368_000L, ledger.NetMarginBasisPoints);
-        Assert.Equal(176.80m, CrpSettlement.BasisPointsToDollars(ledger.GrossRevenueBasisPoints));
-        Assert.Equal(36.80m, CrpSettlement.BasisPointsToDollars(ledger.NetMarginBasisPoints));
-        Assert.Equal(3.68m, CrpSettlement.BasisPointsToCentsPerCan(ledger.NetMarginBasisPoints, 1000));
+        Assert.Equal(404_000L, ledger.NetMarginBasisPoints);
+        Assert.Equal(180.40m, CrpSettlement.BasisPointsToDollars(ledger.GrossRevenueBasisPoints));
+        Assert.Equal(40.40m, CrpSettlement.BasisPointsToDollars(ledger.NetMarginBasisPoints));
+        Assert.Equal(4.04m, CrpSettlement.BasisPointsToCentsPerCan(ledger.NetMarginBasisPoints, 1000));
     }
 
     [Fact]
@@ -332,8 +332,8 @@ public class CrpWorkflowAndMarketplaceTests : IClassFixture<CrpWorkflowAndMarket
         Assert.Equal(2400, settleJson.GetProperty("householdPayoutCents").GetInt32()); // 300 * 8¢ = $24.00
         Assert.Equal(0, settleJson.GetProperty("containerMafiaCents").GetInt32());     // Points-only referrals = $0.00 cash
         Assert.Equal(900, settleJson.GetProperty("actualPayoutCents").GetInt32());     // 300 *  3¢ =  $9.00
-        Assert.Equal(53.04m, settleJson.GetProperty("grossRevenueDollars").GetDecimal()); // 300 * 17.68¢
-        Assert.Equal(20.04m, settleJson.GetProperty("netMarginDollars").GetDecimal());    // $53.04 - $24.00 - $9.00 (+6.68¢/can)
+        Assert.Equal(54.12m, settleJson.GetProperty("grossRevenueDollars").GetDecimal()); // 300 * 18.04¢
+        Assert.Equal(21.12m, settleJson.GetProperty("netMarginDollars").GetDecimal());    // $54.12 - $24.00 - $9.00 (+7.04¢/can)
 
         // 6. Sorter requests $20 PayID payout & Admin downloads NPP PayID CSV + inspects CRP Ledger
         var payIdReq = await sorter.Client.PostAsJsonAsync("/api/cashout/payid", new
