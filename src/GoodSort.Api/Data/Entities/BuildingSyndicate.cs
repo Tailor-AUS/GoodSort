@@ -119,3 +119,16 @@ public class BuildingSyndicateMessage
     public bool Hidden { get; set; } = false;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
+
+/// <summary>
+/// Durable per-member report receipt for a syndicate chat message.
+/// Composite primary key (MessageId, MemberId) guarantees one report per
+/// member per message across restarts and container replicas.
+/// </summary>
+public class BuildingSyndicateMessageReport
+{
+    public Guid MessageId { get; set; }
+    public BuildingSyndicateMessage Message { get; set; } = null!;
+    public Guid MemberId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}

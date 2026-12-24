@@ -160,6 +160,57 @@ public static class StatusClaim
     }
 
     /// <summary>
+    /// Atomically releases a claimed run back to open dispatch before it starts,
+    /// ensuring a race between runner release and runner start or admin force-release
+    /// cannot clobber an in-progress run.
+    /// </summary>
+    public static async Task<bool> TryReleaseClaimedRun(
+        GoodSortDbContext db,
+        Guid runId,
+        string nextStatus,
+        int perContainerCents,
+        int estimatedPayoutCents,
+        int pricingTier,
+        DateTime newExpiresAt)
+    {
+        var now = DateTime.UtcNow;
+        try
+        {
+            var rows = await db.Runs
+                .Where(r => r.Id == runId && r.Status == "claimed")
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(r => r.Status, nextStatus)
+                    .SetProperty(r => r.RunnerId, (Guid?)null)
+                    .SetProperty(r => r.ClaimedAt, (DateTime?)null)
+                    .SetProperty(r => r.LastBriefedAt, (DateTime?)null)
+                    .SetProperty(r => r.PerContainerCents, perContainerCents)
+                    .SetProperty(r => r.EstimatedPayoutCents, estimatedPayoutCents)
+                    .SetProperty(r => r.PricingTier, pricingTier)
+                    .SetProperty(r => r.LastPricedAt, now)
+                    .SetProperty(r => r.ExpiresAt, newExpiresAt));
+            return rows > 0;
+        }
+        catch (InvalidOperationException)
+        {
+            return await FallbackClaim(db, async () =>
+            {
+                var run = await db.Runs.FirstOrDefaultAsync(r => r.Id == runId && r.Status == "claimed");
+                if (run is null) return false;
+                run.Status = nextStatus;
+                run.RunnerId = null;
+                run.ClaimedAt = null;
+                run.LastBriefedAt = null;
+                run.PerContainerCents = perContainerCents;
+                run.EstimatedPayoutCents = estimatedPayoutCents;
+                run.PricingTier = pricingTier;
+                run.LastPricedAt = now;
+                run.ExpiresAt = newExpiresAt;
+                return true;
+            });
+        }
+    }
+
+    /// <summary>
     /// Atomically binds a profile's first household (<c>HouseholdId == null</c>),
     /// ensuring concurrent onboarding submissions across threads or replicas cannot
     /// create duplicate households, double-attach orphan scans, or double-credit a referrer.

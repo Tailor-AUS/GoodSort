@@ -396,7 +396,7 @@ public class R1BreakerHardeningTests : IClassFixture<R1BreakerHardeningTests.R1H
     {
         var admin = await SignUp("hello@thegoodsort.org");
 
-        // F-05: Seeded PricingConfig has Base=3, Floor=2, Ceiling=4 -> positive margin under 17.68¢ CRP, and honest pro-forma math
+        // F-05: Seeded PricingConfig has Base=3, Floor=2, Ceiling=4 -> positive margin under 18.04¢ CRP, and honest pro-forma math
         var cfg = new PricingConfig();
         Assert.Equal(2, cfg.FloorCents);
         Assert.Equal(3, cfg.BaseCents);
@@ -414,7 +414,7 @@ public class R1BreakerHardeningTests : IClassFixture<R1BreakerHardeningTests.R1H
             householdPayoutCents: 10_000,
             containerMafiaCents: 1_000,
             runnerPayoutCents: 8_000);
-        Assert.Equal(68_000L, highRunnerLedger.ProFormaCrpNetMarginBasisPoints); // Honest +$0.68 when runner=8¢ (17.68 - 8 - 1 - 8 = +0.68¢), never fake +$56.80!
+        Assert.Equal(104_000L, highRunnerLedger.ProFormaCrpNetMarginBasisPoints); // Honest +$1.04 when runner=8¢ (18.04 - 8 - 1 - 8 = +1.04¢), never fake +$60.40!
 
         // F-06: /api/admin/reset-baseline returns 404 NotFound when RESET_BASELINE_ENABLED is unset
         var resetAttempt = await admin.Client.PostAsJsonAsync("/api/admin/reset-baseline", new { confirm = "RESET_BASELINE" });

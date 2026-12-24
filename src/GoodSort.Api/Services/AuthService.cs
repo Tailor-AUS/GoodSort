@@ -11,6 +11,8 @@ namespace GoodSort.Api.Services;
 
 public class AuthService
 {
+    private static readonly SemaphoreSlim OtpFallbackGate = new(1, 1);
+
     private readonly GoodSortDbContext _db;
     private readonly IConfiguration _config;
     private readonly ILogger<AuthService> _logger;
@@ -160,8 +162,10 @@ public class AuthService
 
     public async Task<(string? Token, Profile? Profile, string? Error)> VerifyOtp(string email, string code, Guid? referrerId = null)
     {
+        var now = DateTime.UtcNow;
         var otp = await _db.OtpCodes
-            .Where(o => o.Email == email && !o.Used && o.ExpiresAt > DateTime.UtcNow)
+            .AsNoTracking()
+            .Where(o => o.Email == email && !o.Used && o.ExpiresAt > now)
             .OrderByDescending(o => o.CreatedAt)
             .FirstOrDefaultAsync();
 
@@ -177,26 +181,36 @@ public class AuthService
             );
         }
 
-        // Rate limit: max 5 attempts per OTP
-        otp.Attempts++;
-        if (otp.Attempts > 5)
-        {
-            otp.Used = true;
-            await _db.SaveChangesAsync();
-            return (null, null, "Too many incorrect attempts — tap Resend code for a fresh 6-digit code.");
-        }
-
         var jwtSecret = _config["JWT_SECRET"]
             ?? throw new InvalidOperationException("JWT_SECRET must be configured");
-        if (!OtpHash.Verify(code, otp.CodeHash, jwtSecret))
+        var codeValid = OtpHash.Verify(code, otp.CodeHash, jwtSecret);
+
+        if (!codeValid)
         {
-            await _db.SaveChangesAsync();
-            return (null, null, "Incorrect 6-digit code — check your latest email and try again.");
+            var lockedOut = await RecordWrongOtpAttemptAsync(otp.Id, now);
+            return (
+                null,
+                null,
+                lockedOut
+                    ? "Too many incorrect attempts — tap Resend code for a fresh 6-digit code."
+                    : "Incorrect 6-digit code — check your latest email and try again."
+            );
         }
 
-        // Mark as used
-        otp.Used = true;
-        await _db.SaveChangesAsync();
+        // Atomically verify Attempts < 5 and mark Used = true in a single
+        // statement so concurrent valid verify requests redeem the OTP exactly
+        // once and cannot bypass the 5-attempt ceiling.
+        var (consumed, attemptLockedOut) = await TryConsumeValidOtpAsync(otp.Id, now);
+        if (!consumed)
+        {
+            return (
+                null,
+                null,
+                attemptLockedOut
+                    ? "Too many incorrect attempts — tap Resend code for a fresh 6-digit code."
+                    : "That code has expired or was already used — tap Resend code for a fresh one."
+            );
+        }
 
         // Reject Guid.Empty and mutual A<->B referral cycles so two accounts cannot refer each other.
         Guid? validReferrerId = referrerId is Guid candidateRid && candidateRid != Guid.Empty
@@ -258,6 +272,106 @@ public class AuthService
 
         var token = GenerateJwt(profile);
         return (token, profile, null);
+    }
+
+    private async Task<bool> RecordWrongOtpAttemptAsync(Guid otpId, DateTime now)
+    {
+        try
+        {
+            // Single atomic UPDATE: pre-update Attempts >= 5 flips Used = true
+            // on the 6th attempt (matching >5 lockout semantics) while serialising
+            // concurrent guesses on the SQL row lock.
+            await _db.OtpCodes
+                .Where(o => o.Id == otpId && !o.Used && o.ExpiresAt > now)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(o => o.Attempts, o => o.Attempts + 1)
+                    .SetProperty(o => o.Used, o => o.Attempts >= 5));
+
+            var snapshot = await _db.OtpCodes.AsNoTracking()
+                .Where(o => o.Id == otpId)
+                .Select(o => new { o.Attempts, o.Used })
+                .FirstOrDefaultAsync();
+            return snapshot is not null && (snapshot.Attempts > 5 || (snapshot.Used && snapshot.Attempts >= 5));
+        }
+        catch (InvalidOperationException)
+        {
+            await OtpFallbackGate.WaitAsync();
+            try
+            {
+                var row = await _db.OtpCodes.FirstOrDefaultAsync(o => o.Id == otpId);
+                if (row is null || row.Used || row.ExpiresAt <= now)
+                    return row is not null && row.Attempts >= 5;
+
+                row.Attempts++;
+                if (row.Attempts > 5)
+                {
+                    row.Used = true;
+                    await _db.SaveChangesAsync();
+                    return true;
+                }
+
+                await _db.SaveChangesAsync();
+                return false;
+            }
+            finally
+            {
+                OtpFallbackGate.Release();
+            }
+        }
+    }
+
+    private async Task<(bool Consumed, bool LockedOut)> TryConsumeValidOtpAsync(Guid otpId, DateTime now)
+    {
+        try
+        {
+            var consumed = await _db.OtpCodes
+                .Where(o => o.Id == otpId && !o.Used && o.ExpiresAt > now && o.Attempts < 5)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(o => o.Attempts, o => o.Attempts + 1)
+                    .SetProperty(o => o.Used, true));
+            if (consumed > 0) return (true, false);
+
+            // If 5 prior attempts already failed, the 6th attempt locks the OTP
+            // as Used = true and increments Attempts past 5.
+            var locked = await _db.OtpCodes
+                .Where(o => o.Id == otpId && !o.Used && o.Attempts >= 5)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(o => o.Attempts, o => o.Attempts + 1)
+                    .SetProperty(o => o.Used, true));
+            if (locked > 0) return (false, true);
+
+            var snapshot = await _db.OtpCodes.AsNoTracking()
+                .Where(o => o.Id == otpId)
+                .Select(o => new { o.Attempts })
+                .FirstOrDefaultAsync();
+            return (false, snapshot is not null && snapshot.Attempts > 5);
+        }
+        catch (InvalidOperationException)
+        {
+            await OtpFallbackGate.WaitAsync();
+            try
+            {
+                var row = await _db.OtpCodes.FirstOrDefaultAsync(o => o.Id == otpId);
+                if (row is null || row.Used || row.ExpiresAt <= now)
+                    return (false, row is not null && row.Attempts > 5);
+
+                row.Attempts++;
+                if (row.Attempts > 5)
+                {
+                    row.Used = true;
+                    await _db.SaveChangesAsync();
+                    return (false, true);
+                }
+
+                row.Used = true;
+                await _db.SaveChangesAsync();
+                return (true, false);
+            }
+            finally
+            {
+                OtpFallbackGate.Release();
+            }
+        }
     }
 
     /// <summary>

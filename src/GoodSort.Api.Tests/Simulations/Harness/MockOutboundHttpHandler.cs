@@ -114,3 +114,10 @@ public class MockHttpClientFactory : IHttpClientFactory
         return client;
     }
 }
+
+/// <summary>
+/// Serialises simulation test classes that mutate MockOutboundHttpHandler's
+/// shared static Vision classification mock, preventing parallel CI flakes.
+/// </summary>
+[CollectionDefinition("simulation", DisableParallelization = true)]
+public sealed class SimulationCollectionDefinition;

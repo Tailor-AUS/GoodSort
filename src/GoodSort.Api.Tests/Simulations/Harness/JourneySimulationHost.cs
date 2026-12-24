@@ -20,6 +20,7 @@ public class JourneySimulationHost : WebApplicationFactory<Program>
     public JourneySimulationHost(string? dbName = null)
     {
         _dbName = dbName ?? $"journey-sim-{Guid.NewGuid():N}";
+        MockOutboundHttpHandler.Reset();
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)

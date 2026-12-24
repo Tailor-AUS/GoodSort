@@ -1,6 +1,7 @@
 using GoodSort.Api.Data;
 using GoodSort.Api.Data.Entities;
 using GoodSort.Api.Services;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace GoodSort.Api.Endpoints;
@@ -59,67 +60,70 @@ public static class BuildingSyndicateEndpoints
                 return Results.BadRequest(new { error = "This building syndicate is currently paused by an administrator." });
             }
 
-            var existing = await db.BuildingSyndicateMembers
-                .FirstOrDefaultAsync(m => m.SyndicateId == syndicate.Id && m.ProfileId == callerId.Value);
-
-            if (existing is not null)
+            return await StatusClaim.WithUserGateAsync(syndicate.Id, async () =>
             {
-                if (existing.Status == SyndicateMemberStatuses.Rejected)
+                var existing = await db.BuildingSyndicateMembers
+                    .FirstOrDefaultAsync(m => m.SyndicateId == syndicate.Id && m.ProfileId == callerId.Value);
+
+                if (existing is not null)
                 {
-                    // Allow re-requesting cleanly as pending
-                    existing.Status = SyndicateMemberStatuses.Pending;
-                    existing.JoinedAt = DateTime.UtcNow;
-                    syndicate.UpdatedAt = DateTime.UtcNow;
-                    await db.SaveChangesAsync();
+                    if (existing.Status == SyndicateMemberStatuses.Rejected)
+                    {
+                        // Allow re-requesting cleanly as pending
+                        existing.Status = SyndicateMemberStatuses.Pending;
+                        existing.JoinedAt = DateTime.UtcNow;
+                        syndicate.UpdatedAt = DateTime.UtcNow;
+                        await db.SaveChangesAsync();
+                    }
+
+                    var existingPayload = await BuildAnonymousSyndicatePayloadAsync(
+                        syndicate, callerId.Value, ctx.IsAdmin(), resolved.BuildingProfiles, db);
+                    return Results.Ok(existingPayload);
                 }
 
-                var existingPayload = await BuildAnonymousSyndicatePayloadAsync(
+                var existingHandles = (await db.BuildingSyndicateMembers
+                    .Where(m => m.SyndicateId == syndicate.Id)
+                    .Select(m => m.AnonHandle)
+                    .ToListAsync())
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var hasApprovedMember = await db.BuildingSyndicateMembers
+                    .AnyAsync(m => m.SyndicateId == syndicate.Id && m.Status == SyndicateMemberStatuses.Approved);
+
+                var nextNum = existingHandles.Count + 1;
+                while (existingHandles.Contains($"Sorter #{nextNum}")) nextNum++;
+                var handle = $"Sorter #{nextNum}";
+                var isFounder = !hasApprovedMember;
+
+                var member = new BuildingSyndicateMember
+                {
+                    SyndicateId = syndicate.Id,
+                    ProfileId = callerId.Value,
+                    AnonHandle = handle,
+                    Role = isFounder ? SyndicateRoles.Captain : SyndicateRoles.Member,
+                    Status = isFounder ? SyndicateMemberStatuses.Approved : SyndicateMemberStatuses.Pending,
+                    ApprovedAt = isFounder ? DateTime.UtcNow : null,
+                    JoinedAt = DateTime.UtcNow,
+                };
+
+                db.BuildingSyndicateMembers.Add(member);
+                db.BuildingSyndicateMessages.Add(new BuildingSyndicateMessage
+                {
+                    SyndicateId = syndicate.Id,
+                    MemberId = member.Id,
+                    AnonHandle = "System",
+                    Kind = "system",
+                    Body = isFounder
+                        ? $"{handle} started this anonymous building syndicate."
+                        : $"{handle} requested to join this building syndicate.",
+                });
+                syndicate.UpdatedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync();
+
+                var payload = await BuildAnonymousSyndicatePayloadAsync(
                     syndicate, callerId.Value, ctx.IsAdmin(), resolved.BuildingProfiles, db);
-                return Results.Ok(existingPayload);
-            }
-
-            var existingHandles = (await db.BuildingSyndicateMembers
-                .Where(m => m.SyndicateId == syndicate.Id)
-                .Select(m => m.AnonHandle)
-                .ToListAsync())
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var hasApprovedMember = await db.BuildingSyndicateMembers
-                .AnyAsync(m => m.SyndicateId == syndicate.Id && m.Status == SyndicateMemberStatuses.Approved);
-
-            var nextNum = existingHandles.Count + 1;
-            while (existingHandles.Contains($"Sorter #{nextNum}")) nextNum++;
-            var handle = $"Sorter #{nextNum}";
-            var isFounder = !hasApprovedMember;
-
-            var member = new BuildingSyndicateMember
-            {
-                SyndicateId = syndicate.Id,
-                ProfileId = callerId.Value,
-                AnonHandle = handle,
-                Role = isFounder ? SyndicateRoles.Captain : SyndicateRoles.Member,
-                Status = isFounder ? SyndicateMemberStatuses.Approved : SyndicateMemberStatuses.Pending,
-                ApprovedAt = isFounder ? DateTime.UtcNow : null,
-                JoinedAt = DateTime.UtcNow,
-            };
-
-            db.BuildingSyndicateMembers.Add(member);
-            db.BuildingSyndicateMessages.Add(new BuildingSyndicateMessage
-            {
-                SyndicateId = syndicate.Id,
-                MemberId = member.Id,
-                AnonHandle = "System",
-                Kind = "system",
-                Body = isFounder
-                    ? $"{handle} started this anonymous building syndicate."
-                    : $"{handle} requested to join this building syndicate.",
-            });
-            syndicate.UpdatedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync();
-
-            var payload = await BuildAnonymousSyndicatePayloadAsync(
-                syndicate, callerId.Value, ctx.IsAdmin(), resolved.BuildingProfiles, db);
-            return Results.Ok(payload);
-        }).RequireAuthorization();
+                return Results.Ok(payload);
+            }, ctx.RequestAborted);
+        }).RequireAuthorization().RequireRateLimiting("syndicate-write");
 
         app.MapPost("/api/syndicates/mine/members/{memberId:guid}/decision", async (
             HttpContext ctx,
@@ -135,51 +139,22 @@ public static class BuildingSyndicateEndpoints
                 return Results.NotFound(new { error = "No building syndicate found for your address." });
 
             var syndicate = resolved.Syndicate;
-            var actor = await db.BuildingSyndicateMembers
-                .FirstOrDefaultAsync(m => m.SyndicateId == syndicate.Id && m.ProfileId == callerId.Value);
-
-            var canDecide = ctx.IsAdmin()
-                || (actor is not null
-                    && actor.Status == SyndicateMemberStatuses.Approved
-                    && actor.Role == SyndicateRoles.Captain);
-
-            if (!canDecide)
-                return Results.Forbid();
-
-            var target = await db.BuildingSyndicateMembers
-                .FirstOrDefaultAsync(m => m.Id == memberId && m.SyndicateId == syndicate.Id);
-            if (target is null)
-                return Results.NotFound(new { error = "Member request not found in this building." });
-
             var decision = (req.Decision ?? "").Trim().ToLowerInvariant();
             if (decision != "approve" && decision != "reject")
                 return Results.BadRequest(new { error = "Decision must be 'approve' or 'reject'." });
 
-            if (decision == "approve")
-            {
-                target.Status = SyndicateMemberStatuses.Approved;
-                target.ApprovedAt = DateTime.UtcNow;
-                db.BuildingSyndicateMessages.Add(new BuildingSyndicateMessage
-                {
-                    SyndicateId = syndicate.Id,
-                    MemberId = target.Id,
-                    AnonHandle = "System",
-                    Kind = "system",
-                    Body = $"{target.AnonHandle} joined the building syndicate.",
-                });
-            }
-            else
-            {
-                target.Status = SyndicateMemberStatuses.Rejected;
-            }
+            var outcome = await TryDecideMemberAsync(
+                db, syndicate.Id, callerId.Value, ctx.IsAdmin(), memberId, decision, ctx.RequestAborted);
+            if (outcome.Forbidden) return Results.Forbid();
+            if (outcome.NotFound) return Results.NotFound(new { error = outcome.Error });
+            if (!outcome.Ok) return Results.BadRequest(new { error = outcome.Error });
 
-            syndicate.UpdatedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync();
-
+            var freshSyndicate = await db.BuildingSyndicates.AsNoTracking()
+                .FirstAsync(s => s.Id == syndicate.Id, ctx.RequestAborted);
             var payload = await BuildAnonymousSyndicatePayloadAsync(
-                syndicate, callerId.Value, ctx.IsAdmin(), resolved.BuildingProfiles, db);
+                freshSyndicate, callerId.Value, ctx.IsAdmin(), resolved.BuildingProfiles, db);
             return Results.Ok(payload);
-        }).RequireAuthorization();
+        }).RequireAuthorization().RequireRateLimiting("syndicate-write");
 
         app.MapPost("/api/syndicates/mine/coordination", async (
             HttpContext ctx,
@@ -288,7 +263,7 @@ public static class BuildingSyndicateEndpoints
             var payload = await BuildAnonymousSyndicatePayloadAsync(
                 syndicate, callerId.Value, ctx.IsAdmin(), resolved.BuildingProfiles, db);
             return Results.Ok(payload);
-        }).RequireAuthorization();
+        }).RequireAuthorization().RequireRateLimiting("syndicate-write");
 
         app.MapPost("/api/syndicates/mine/messages", async (
             HttpContext ctx,
@@ -348,7 +323,7 @@ public static class BuildingSyndicateEndpoints
                 msg.CreatedAt,
                 isMine = true,
             });
-        }).RequireAuthorization();
+        }).RequireAuthorization().RequireRateLimiting("syndicate-write");
 
         app.MapPost("/api/syndicates/mine/messages/{messageId:guid}/report", async (
             HttpContext ctx,
@@ -370,21 +345,15 @@ public static class BuildingSyndicateEndpoints
                 return Results.Forbid();
 
             var msg = await db.BuildingSyndicateMessages
+                .AsNoTracking()
                 .FirstOrDefaultAsync(m => m.Id == messageId && m.SyndicateId == syndicate.Id && m.Kind == "chat");
             if (msg is null) return Results.NotFound();
             if (msg.MemberId == member.Id)
                 return Results.BadRequest(new { error = "You cannot report your own message." });
 
-            msg.Flagged = true;
-            msg.FlagCount += 1;
-            if (msg.FlagCount >= AutoHideFlagThreshold)
-            {
-                msg.Hidden = true;
-            }
-            await db.SaveChangesAsync();
-
-            return Results.Ok(new { reported = true, hidden = msg.Hidden });
-        }).RequireAuthorization();
+            var (duplicate, hidden) = await TryReportMessageAsync(db, msg.Id, member.Id, ctx.RequestAborted);
+            return Results.Ok(new { reported = true, duplicate, hidden });
+        }).RequireAuthorization().RequireRateLimiting("syndicate-write");
 
         // ══════════════════════════════════════════════════════════════════════
         // ADMIN ENDPOINTS (Strictly AdminPolicy-gated)
@@ -620,36 +589,19 @@ public static class BuildingSyndicateEndpoints
         }).RequireAuthorization(AuthHelpers.AdminPolicy);
 
         app.MapPost("/api/admin/syndicates/{id:guid}/messages/{messageId:guid}/moderate", async (
+            HttpContext ctx,
             Guid id,
             Guid messageId,
             AdminModerateMessageRequest req,
             GoodSortDbContext db) =>
         {
-            var msg = await db.BuildingSyndicateMessages
-                .FirstOrDefaultAsync(m => m.Id == messageId && m.SyndicateId == id);
-            if (msg is null) return Results.NotFound();
-
             var action = (req.Action ?? "").Trim().ToLowerInvariant();
-            switch (action)
-            {
-                case "hide":
-                    msg.Hidden = true;
-                    break;
-                case "restore":
-                    msg.Hidden = false;
-                    msg.Flagged = false;
-                    msg.FlagCount = 0;
-                    break;
-                case "clear_flag":
-                    msg.Flagged = false;
-                    msg.FlagCount = 0;
-                    break;
-                default:
-                    return Results.BadRequest(new { error = "Action must be hide, restore, or clear_flag." });
-            }
+            if (action is not ("hide" or "restore" or "clear_flag"))
+                return Results.BadRequest(new { error = "Action must be hide, restore, or clear_flag." });
 
-            await db.SaveChangesAsync();
-            return Results.Ok(new { msg.Id, msg.Hidden, msg.Flagged, msg.FlagCount });
+            var outcome = await TryModerateMessageAsync(db, id, messageId, action, ctx.RequestAborted);
+            if (outcome is null) return Results.NotFound();
+            return Results.Ok(new { outcome.Id, outcome.Hidden, outcome.Flagged, outcome.FlagCount });
         }).RequireAuthorization(AuthHelpers.AdminPolicy);
     }
 
@@ -779,6 +731,316 @@ public static class BuildingSyndicateEndpoints
         }
 
         if (added) await db.SaveChangesAsync();
+    }
+
+    public sealed record MemberDecisionOutcome(bool Ok, bool Forbidden, bool NotFound, string? Error);
+
+    /// <summary>
+    /// Serialises member approval/rejection per syndicate across replicas using
+    /// an exclusive row lock on the parent BuildingSyndicate inside an atomic
+    /// transaction, preventing duplicate join system messages and concurrent
+    /// mutual captain removals that would leave a building without a captain.
+    /// </summary>
+    public static Task<MemberDecisionOutcome> TryDecideMemberAsync(
+        GoodSortDbContext db,
+        Guid syndicateId,
+        Guid callerProfileId,
+        bool isAdmin,
+        Guid targetMemberId,
+        string decision,
+        CancellationToken ct = default)
+    {
+        Task<MemberDecisionOutcome> Run() => Atomic.RunAsync(db, async () =>
+        {
+            // Always start each execution-strategy attempt with an empty tracker
+            // so a transient SQL retry never reuses stale entity state from a
+            // rolled-back attempt.
+            db.ChangeTracker.Clear();
+            await AcquireSyndicateLockAsync(db, syndicateId, ct);
+
+            var actor = await db.BuildingSyndicateMembers
+                .FirstOrDefaultAsync(m => m.SyndicateId == syndicateId && m.ProfileId == callerProfileId, ct);
+
+            var canDecide = isAdmin
+                || (actor is not null
+                    && actor.Status == SyndicateMemberStatuses.Approved
+                    && actor.Role == SyndicateRoles.Captain);
+            if (!canDecide)
+                return new MemberDecisionOutcome(false, true, false, null);
+
+            var target = await db.BuildingSyndicateMembers
+                .FirstOrDefaultAsync(m => m.Id == targetMemberId && m.SyndicateId == syndicateId, ct);
+            if (target is null)
+                return new MemberDecisionOutcome(false, false, true, "Member request not found in this building.");
+
+            if (decision == "approve")
+            {
+                if (target.Status != SyndicateMemberStatuses.Approved)
+                {
+                    target.Status = SyndicateMemberStatuses.Approved;
+                    target.ApprovedAt = DateTime.UtcNow;
+                    db.BuildingSyndicateMessages.Add(new BuildingSyndicateMessage
+                    {
+                        SyndicateId = syndicateId,
+                        MemberId = target.Id,
+                        AnonHandle = "System",
+                        Kind = "system",
+                        Body = $"{target.AnonHandle} joined the building syndicate.",
+                    });
+                }
+            }
+            else
+            {
+                if (!isAdmin && actor is not null && target.Id == actor.Id)
+                    return new MemberDecisionOutcome(false, false, false, "Captains cannot remove themselves.");
+
+                if (target.Role == SyndicateRoles.Captain && target.Status == SyndicateMemberStatuses.Approved)
+                {
+                    var otherCaptains = await db.BuildingSyndicateMembers.CountAsync(m =>
+                        m.SyndicateId == syndicateId
+                        && m.Id != target.Id
+                        && m.Status == SyndicateMemberStatuses.Approved
+                        && m.Role == SyndicateRoles.Captain, ct);
+                    if (otherCaptains == 0)
+                        return new MemberDecisionOutcome(false, false, false, "Cannot remove the last building captain.");
+                }
+
+                target.Status = SyndicateMemberStatuses.Rejected;
+            }
+
+            await db.SaveChangesAsync(ct);
+            return new MemberDecisionOutcome(true, false, false, null);
+        });
+
+        // On SQL Server, AcquireSyndicateLockAsync serialises across all replicas via
+        // an exclusive row lock without needing an in-process gate; InMemory lacks row
+        // locks so it uses the striped in-process gate instead.
+        return IsInMemory(db)
+            ? StatusClaim.WithUserGateAsync(syndicateId, Run, ct)
+            : Run();
+    }
+
+    public sealed record ModerationOutcome(Guid Id, bool Hidden, bool Flagged, int FlagCount);
+
+    /// <summary>
+    /// Serialises admin moderation resets against concurrent member reports by
+    /// locking the message row inside an atomic transaction and bulk-deleting
+    /// all report receipts via ExecuteDeleteAsync before resetting FlagCount.
+    /// </summary>
+    public static Task<ModerationOutcome?> TryModerateMessageAsync(
+        GoodSortDbContext db,
+        Guid syndicateId,
+        Guid messageId,
+        string action,
+        CancellationToken ct = default)
+    {
+        Task<ModerationOutcome?> Run() => Atomic.RunAsync(db, async () =>
+        {
+            db.ChangeTracker.Clear();
+            var locked = await AcquireMessageLockAsync(db, messageId, syndicateId, ct);
+            if (!locked) return null;
+
+            if (action is "restore" or "clear_flag")
+            {
+                try
+                {
+                    await db.BuildingSyndicateMessageReports
+                        .Where(r => r.MessageId == messageId)
+                        .ExecuteDeleteAsync(ct);
+                }
+                catch (InvalidOperationException)
+                {
+                    var reports = await db.BuildingSyndicateMessageReports
+                        .Where(r => r.MessageId == messageId)
+                        .ToListAsync(ct);
+                    db.BuildingSyndicateMessageReports.RemoveRange(reports);
+                }
+            }
+
+            var msg = await db.BuildingSyndicateMessages
+                .FirstOrDefaultAsync(m => m.Id == messageId && m.SyndicateId == syndicateId, ct);
+            if (msg is null) return null;
+
+            switch (action)
+            {
+                case "hide":
+                    msg.Hidden = true;
+                    break;
+                case "restore":
+                    msg.Hidden = false;
+                    msg.Flagged = false;
+                    msg.FlagCount = 0;
+                    break;
+                case "clear_flag":
+                    msg.Flagged = false;
+                    msg.FlagCount = 0;
+                    break;
+            }
+
+            await db.SaveChangesAsync(ct);
+            return new ModerationOutcome(msg.Id, msg.Hidden, msg.Flagged, msg.FlagCount);
+        }, ct);
+
+        return IsInMemory(db)
+            ? StatusClaim.WithUserGateAsync(messageId, Run, ct)
+            : Run();
+    }
+
+    /// <summary>
+    /// Durably records a per-member message report via composite PK
+    /// (MessageId, MemberId) inside a single locked transaction alongside the
+    /// FlagCount increment, guaranteeing one report per member across restarts
+    /// and container replicas while letting transient SQL failures retry cleanly.
+    /// </summary>
+    public static Task<(bool Duplicate, bool Hidden)> TryReportMessageAsync(
+        GoodSortDbContext db,
+        Guid messageId,
+        Guid reporterMemberId,
+        CancellationToken ct = default)
+    {
+        Task<(bool Duplicate, bool Hidden)> Run() => Atomic.RunAsync(db, async () =>
+        {
+            db.ChangeTracker.Clear();
+            // Lock the message row first so concurrent reports and admin
+            // moderation resets (restore / clear_flag) strictly serialise.
+            await AcquireMessageLockAsync(db, messageId, syndicateId: null, ct);
+
+            if (await db.BuildingSyndicateMessageReports.AsNoTracking()
+                    .AnyAsync(r => r.MessageId == messageId && r.MemberId == reporterMemberId, ct))
+            {
+                var currentHidden = await db.BuildingSyndicateMessages.AsNoTracking()
+                    .Where(m => m.Id == messageId)
+                    .Select(m => m.Hidden)
+                    .FirstOrDefaultAsync(ct);
+                return (true, currentHidden);
+            }
+
+            db.BuildingSyndicateMessageReports.Add(new BuildingSyndicateMessageReport
+            {
+                MessageId = messageId,
+                MemberId = reporterMemberId,
+            });
+
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException ex) when (IsDuplicateKeyViolation(ex))
+            {
+                db.ChangeTracker.Clear();
+                var currentHidden = await db.BuildingSyndicateMessages.AsNoTracking()
+                    .Where(m => m.Id == messageId)
+                    .Select(m => m.Hidden)
+                    .FirstOrDefaultAsync(ct);
+                return (true, currentHidden);
+            }
+            catch (Exception ex) when (IsInMemory(db) && ex is ArgumentException or InvalidOperationException)
+            {
+                db.ChangeTracker.Clear();
+                var currentHidden = await db.BuildingSyndicateMessages.AsNoTracking()
+                    .Where(m => m.Id == messageId)
+                    .Select(m => m.Hidden)
+                    .FirstOrDefaultAsync(ct);
+                return (true, currentHidden);
+            }
+
+            try
+            {
+                await db.BuildingSyndicateMessages
+                    .Where(m => m.Id == messageId)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(m => m.Flagged, true)
+                        .SetProperty(m => m.FlagCount, m => m.FlagCount + 1)
+                        .SetProperty(m => m.Hidden, m => m.Hidden || (m.FlagCount + 1 >= AutoHideFlagThreshold)), ct);
+            }
+            catch (InvalidOperationException)
+            {
+                var tracked = await db.BuildingSyndicateMessages.FirstAsync(m => m.Id == messageId, ct);
+                tracked.Flagged = true;
+                tracked.FlagCount += 1;
+                if (tracked.FlagCount >= AutoHideFlagThreshold)
+                    tracked.Hidden = true;
+                await db.SaveChangesAsync(ct);
+            }
+
+            var updatedHidden = await db.BuildingSyndicateMessages.AsNoTracking()
+                .Where(m => m.Id == messageId)
+                .Select(m => m.Hidden)
+                .FirstOrDefaultAsync(ct);
+            return (false, updatedHidden);
+        }, ct);
+
+        return IsInMemory(db)
+            ? StatusClaim.WithUserGateAsync(messageId, Run, ct)
+            : Run();
+    }
+
+    private static bool IsDuplicateKeyViolation(DbUpdateException ex)
+    {
+        for (Exception? cur = ex.InnerException; cur is not null; cur = cur.InnerException)
+        {
+            if (cur is SqlException sqlEx && (sqlEx.Number == 2627 || sqlEx.Number == 2601))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsInMemory(GoodSortDbContext db) =>
+        db.Database.ProviderName?.Contains("InMemory", StringComparison.OrdinalIgnoreCase) == true;
+
+    private static async Task AcquireSyndicateLockAsync(GoodSortDbContext db, Guid syndicateId, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        if (IsInMemory(db))
+        {
+            var syn = await db.BuildingSyndicates.FirstOrDefaultAsync(s => s.Id == syndicateId, ct);
+            if (syn is not null) syn.UpdatedAt = now;
+            return;
+        }
+
+        // UPDLOCK + ROWLOCK holds a mutually-exclusive update lock until the
+        // surrounding transaction commits or rolls back, even if two calls land
+        // on the exact same DateTime.UtcNow tick.
+        await db.BuildingSyndicates
+            .FromSqlInterpolated($"SELECT * FROM [BuildingSyndicates] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {syndicateId}")
+            .AsNoTracking()
+            .Select(s => s.Id)
+            .FirstOrDefaultAsync(ct);
+
+        await db.BuildingSyndicates
+            .Where(s => s.Id == syndicateId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.UpdatedAt, now), ct);
+    }
+
+    private static async Task<bool> AcquireMessageLockAsync(
+        GoodSortDbContext db,
+        Guid messageId,
+        Guid? syndicateId,
+        CancellationToken ct)
+    {
+        if (IsInMemory(db))
+        {
+            var q = db.BuildingSyndicateMessages.AsNoTracking().Where(m => m.Id == messageId);
+            if (syndicateId is Guid sid) q = q.Where(m => m.SyndicateId == sid);
+            return await q.AnyAsync(ct);
+        }
+
+        // Acquire a genuine transaction-scoped SQL Server row lock (UPDLOCK, ROWLOCK)
+        // rather than a same-value UPDATE so concurrent reports and admin
+        // restore/clear_flag resets strictly serialise until COMMIT.
+        var lockedId = syndicateId is Guid sId
+            ? await db.BuildingSyndicateMessages
+                .FromSqlInterpolated($"SELECT * FROM [BuildingSyndicateMessages] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {messageId} AND [SyndicateId] = {sId}")
+                .AsNoTracking()
+                .Select(m => (Guid?)m.Id)
+                .FirstOrDefaultAsync(ct)
+            : await db.BuildingSyndicateMessages
+                .FromSqlInterpolated($"SELECT * FROM [BuildingSyndicateMessages] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {messageId}")
+                .AsNoTracking()
+                .Select(m => (Guid?)m.Id)
+                .FirstOrDefaultAsync(ct);
+
+        return lockedId.HasValue;
     }
 
     private static async Task<object> BuildAnonymousSyndicatePayloadAsync(

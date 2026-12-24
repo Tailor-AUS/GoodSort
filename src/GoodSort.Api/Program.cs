@@ -208,6 +208,38 @@ builder.Services.AddRateLimiter(options =>
             });
     });
 
+    // Dedicated per-IP ceiling on /api/auth/verify-otp (separate bucket from
+    // send-otp) to blunt scripted brute-force guesses across rotating emails.
+    options.AddPolicy("auth-verify", ctx =>
+    {
+        var configured = builder.Configuration["OTP_IP_RATE_PER_MINUTE"];
+        if (configured == "0")
+            return System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("disabled");
+        if (ctx.Connection.RemoteIpAddress is null && string.IsNullOrEmpty(configured))
+            return System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("testserver");
+        var limit = int.TryParse(configured, out var opm) && opm > 0 ? opm : 30;
+        return System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+            {
+                PermitLimit = limit,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            });
+    });
+
+    // Per-member write ceiling on anonymous building syndicate mutations
+    // (join, decision, coordination, chat, report) to prevent system-message floods.
+    options.AddPolicy("syndicate-write", ctx =>
+        System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: ctx.GetCallerId()?.ToString() ?? "anonymous",
+            factory: _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 30,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+
     options.AddPolicy("bin-day-lookup", ctx =>
     {
         var configured = builder.Configuration["BIN_DAY_IP_RATE_PER_MINUTE"];
@@ -554,7 +586,7 @@ app.MapPost("/api/auth/verify-otp", async (VerifyOtpRequest req, AuthService aut
     var (token, profile, error) = await auth.VerifyOtp(email, code, req?.ReferrerId);
     if (token == null) return Results.Json(new { error = error ?? "Invalid or expired code." }, statusCode: StatusCodes.Status401Unauthorized);
     return Results.Ok(new { token, profile });
-});
+}).RequireRateLimiting("auth-verify");
 
 // ── Bins (QR-coded drop points) ──
 // Public and hosted bins, plus the caller's own. It used to return every bin
@@ -2915,7 +2947,7 @@ app.MapPost("/api/admin/cashouts/{id:guid}/refund", async (Guid id, GoodSortDbCo
     });
 }).RequireAuthorization(AuthHelpers.AdminPolicy);
 
-// ── Admin: COEX 17.68¢ Secondary-Sorted CRP Settlement Ledger ──
+// ── Admin: COEX 18.04¢ Secondary-Sorted CRP Settlement Ledger (1 July 2026 SEQ Rate Card) ──
 app.MapGet("/api/admin/crp-ledger", async (GoodSortDbContext db, CashoutService cashout, IConfiguration cfg) =>
 {
     var crpActive = CrpSettlement.IsCrpActive(cfg);
@@ -2960,14 +2992,14 @@ app.MapGet("/api/admin/crp-ledger", async (GoodSortDbContext db, CashoutService 
         activeHouseholdRateCents = CrpSettlement.ActiveHouseholdRateCents(cfg),
         rateCard = new
         {
-            coexRefundCents = 10.00m,
-            coexHandlingFeeCents = 7.68m,
-            coexGrossCents = 17.68m,
+            coexRefundCents = CrpSettlement.CoexRefundCents,
+            coexHandlingFeeCents = CrpSettlement.CoexHandlingFeeCents,
+            coexGrossCents = CrpSettlement.CoexGrossCents,
             sorterCents = CrpSettlement.CrpHouseholdCentsPerContainer,
             containerMafiaCents = CrpSettlement.ContainerMafiaCentsPerContainer,
             runnerTargetCents = CrpSettlement.CrpRunnerTargetCentsPerContainer,
-            netMarginWithMafiaCents = 6.68m,
-            netMarginDirectCents = 6.68m,
+            netMarginWithMafiaCents = CrpSettlement.ProFormaNetMarginCents,
+            netMarginDirectCents = CrpSettlement.ProFormaNetMarginCents,
         },
         payouts = new
         {
@@ -4526,6 +4558,10 @@ app.MapDelete("/api/profiles/{id:guid}", async (HttpContext ctx, Guid id, GoodSo
             .Where(m => m.MemberId.HasValue && memberIds.Contains(m.MemberId.Value))
             .ToListAsync();
         foreach (var msg in memberMsgs) msg.MemberId = null;
+        var memberReports = await db.BuildingSyndicateMessageReports
+            .Where(r => memberIds.Contains(r.MemberId))
+            .ToListAsync();
+        db.BuildingSyndicateMessageReports.RemoveRange(memberReports);
         db.BuildingSyndicateMembers.RemoveRange(syndicateMemberships);
     }
 
@@ -4737,66 +4773,69 @@ app.MapPost("/api/bags", async (HttpContext ctx, CreateSortedBagRequest req, Goo
     if (req.DeclaredContainers is < 0)
         return Results.BadRequest(new { error = "Declared containers must be between 1 and 500." });
 
-    var activeBagCount = await db.SortedBags.CountAsync(b =>
-        b.HouseholdId == hhId && (b.Status == "sealed" || b.Status == "on_kerb"));
-    if (activeBagCount >= 50)
-        return Results.BadRequest(new { error = "Maximum 50 active uncollected QR bags per household." });
-
-    var unbaggedScans = await db.Scans
-        .Where(s => s.HouseholdId == hhId && s.Status == "pending" && s.SortedBagId == null)
-        .OrderBy(s => s.CreatedAt)
-        .ToListAsync();
-
-    var matchingScans = unbaggedScans
-        .Where(s => CrpSettlement.ScanMatchesBagStream(s.Material, stream))
-        .ToList();
-
-    var declared = req.DeclaredContainers is > 0
-        ? Math.Clamp(req.DeclaredContainers.Value, 1, 500)
-        : Math.Clamp(Math.Max(matchingScans.Count, 1), 1, 500);
-
-    var code = CrpSettlement.GenerateBagCode(stream);
-    for (var attempt = 0; attempt < 5 && await db.SortedBags.AnyAsync(b => b.Code == code); attempt++)
-        code = CrpSettlement.GenerateBagCode(stream);
-
-    var putOnKerb = req.PutOnKerb == true;
-    var bag = new SortedBag
+    return await StatusClaim.WithUserGateAsync(hhId, async () =>
     {
-        Code = code,
-        HouseholdId = hhId,
-        CreatorProfileId = profile.Id,
-        Stream = stream,
-        DeclaredContainers = declared,
-        Status = putOnKerb ? "on_kerb" : "sealed",
-        KerbAt = putOnKerb ? DateTime.UtcNow : null,
-    };
+        var activeBagCount = await db.SortedBags.CountAsync(b =>
+            b.HouseholdId == hhId && (b.Status == "sealed" || b.Status == "on_kerb"));
+        if (activeBagCount >= 50)
+            return Results.BadRequest(new { error = "Maximum 50 active uncollected QR bags per household." });
 
-    var scansToLink = matchingScans.Take(declared).ToList();
-    foreach (var scan in scansToLink)
-        scan.SortedBagId = bag.Id;
-    bag.LinkedScanCount = scansToLink.Count;
+        var unbaggedScans = await db.Scans
+            .Where(s => s.HouseholdId == hhId && s.Status == "pending" && s.SortedBagId == null)
+            .OrderBy(s => s.CreatedAt)
+            .ToListAsync();
 
-    if (putOnKerb)
-    {
-        household.BinIsOut = true;
-        household.BinIsOutAt = DateTime.UtcNow;
-    }
+        var matchingScans = unbaggedScans
+            .Where(s => CrpSettlement.ScanMatchesBagStream(s.Material, stream))
+            .ToList();
 
-    db.SortedBags.Add(bag);
-    await db.SaveChangesAsync();
+        var declared = req.DeclaredContainers is > 0
+            ? Math.Clamp(req.DeclaredContainers.Value, 1, 500)
+            : Math.Clamp(Math.Max(matchingScans.Count, 1), 1, 500);
 
-    return Results.Created($"/api/bags/{bag.Id}", new
-    {
-        bag.Id,
-        bag.Code,
-        bag.Stream,
-        bag.DeclaredContainers,
-        bag.LinkedScanCount,
-        bag.VerifiedContainers,
-        bag.Status,
-        bag.CreatedAt,
-        bag.KerbAt,
-    });
+        var code = CrpSettlement.GenerateBagCode(stream);
+        for (var attempt = 0; attempt < 5 && await db.SortedBags.AnyAsync(b => b.Code == code); attempt++)
+            code = CrpSettlement.GenerateBagCode(stream);
+
+        var putOnKerb = req.PutOnKerb == true;
+        var bag = new SortedBag
+        {
+            Code = code,
+            HouseholdId = hhId,
+            CreatorProfileId = profile.Id,
+            Stream = stream,
+            DeclaredContainers = declared,
+            Status = putOnKerb ? "on_kerb" : "sealed",
+            KerbAt = putOnKerb ? DateTime.UtcNow : null,
+        };
+
+        var scansToLink = matchingScans.Take(declared).ToList();
+        foreach (var scan in scansToLink)
+            scan.SortedBagId = bag.Id;
+        bag.LinkedScanCount = scansToLink.Count;
+
+        if (putOnKerb)
+        {
+            household.BinIsOut = true;
+            household.BinIsOutAt = DateTime.UtcNow;
+        }
+
+        db.SortedBags.Add(bag);
+        await db.SaveChangesAsync();
+
+        return Results.Created($"/api/bags/{bag.Id}", new
+        {
+            bag.Id,
+            bag.Code,
+            bag.Stream,
+            bag.DeclaredContainers,
+            bag.LinkedScanCount,
+            bag.VerifiedContainers,
+            bag.Status,
+            bag.CreatedAt,
+            bag.KerbAt,
+        });
+    }, ctx.RequestAborted);
 }).RequireAuthorization();
 
 app.MapGet("/api/bags/mine", async (HttpContext ctx, GoodSortDbContext db) =>
@@ -4869,72 +4908,78 @@ app.MapGet("/api/bags/mine", async (HttpContext ctx, GoodSortDbContext db) =>
 
 app.MapPatch("/api/bags/{id:guid}/status", async (HttpContext ctx, Guid id, UpdateSortedBagStatusRequest req, GoodSortDbContext db) =>
 {
-    var bag = await db.SortedBags.FindAsync(id);
-    if (bag is null) return Results.NotFound();
-    if (!await CallerCanAccessHousehold(ctx, bag.HouseholdId, db)) return Results.Forbid();
-
-    if (bag.Status is "picked_up" or "verified")
-        return Results.BadRequest(new { error = "This bag has already been collected by a Runner." });
+    var bagSnapshot = await db.SortedBags.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id);
+    if (bagSnapshot is null) return Results.NotFound();
+    if (!await CallerCanAccessHousehold(ctx, bagSnapshot.HouseholdId, db)) return Results.Forbid();
 
     var next = (req.Status ?? "").Trim().ToLowerInvariant();
     if (next is not ("sealed" or "on_kerb" or "cancelled"))
         return Results.BadRequest(new { error = "Status must be sealed, on_kerb, or cancelled." });
 
-    bag.Status = next;
-    if (next == "on_kerb")
+    return await StatusClaim.WithUserGateAsync(bagSnapshot.HouseholdId, async () =>
     {
-        bag.KerbAt = DateTime.UtcNow;
-        var hh = await db.Households.FindAsync(bag.HouseholdId);
-        if (hh is not null)
-        {
-            hh.BinIsOut = true;
-            hh.BinIsOutAt = DateTime.UtcNow;
-        }
-    }
-    else if (next == "sealed")
-    {
-        bag.KerbAt = null;
-        var stillOnKerb = await db.SortedBags.AnyAsync(b =>
-            b.HouseholdId == bag.HouseholdId && b.Id != bag.Id && b.Status == "on_kerb");
-        if (!stillOnKerb)
-        {
-            var hh = await db.Households.FindAsync(bag.HouseholdId);
-            if (hh is not null)
-            {
-                hh.BinIsOut = false;
-                hh.BinIsOutAt = null;
-            }
-        }
-    }
-    else if (next == "cancelled")
-    {
-        var linkedScans = await db.Scans.Where(s => s.SortedBagId == bag.Id).ToListAsync();
-        foreach (var s in linkedScans) s.SortedBagId = null;
-        bag.LinkedScanCount = 0;
-        var stillOnKerb = await db.SortedBags.AnyAsync(b =>
-            b.HouseholdId == bag.HouseholdId && b.Id != bag.Id && b.Status == "on_kerb");
-        if (!stillOnKerb)
-        {
-            var hh = await db.Households.FindAsync(bag.HouseholdId);
-            if (hh is not null)
-            {
-                hh.BinIsOut = false;
-                hh.BinIsOutAt = null;
-            }
-        }
-    }
+        var bag = await db.SortedBags.FindAsync(id);
+        if (bag is null) return Results.NotFound();
 
-    await db.SaveChangesAsync();
-    return Results.Ok(new
-    {
-        bag.Id,
-        bag.Code,
-        bag.Stream,
-        bag.DeclaredContainers,
-        bag.LinkedScanCount,
-        bag.Status,
-        bag.KerbAt,
-    });
+        if (bag.Status is "picked_up" or "verified")
+            return Results.BadRequest(new { error = "This bag has already been collected by a Runner." });
+
+        bag.Status = next;
+        if (next == "on_kerb")
+        {
+            bag.KerbAt = DateTime.UtcNow;
+            var hh = await db.Households.FindAsync(bag.HouseholdId);
+            if (hh is not null)
+            {
+                hh.BinIsOut = true;
+                hh.BinIsOutAt = DateTime.UtcNow;
+            }
+        }
+        else if (next == "sealed")
+        {
+            bag.KerbAt = null;
+            var stillOnKerb = await db.SortedBags.AnyAsync(b =>
+                b.HouseholdId == bag.HouseholdId && b.Id != bag.Id && b.Status == "on_kerb");
+            if (!stillOnKerb)
+            {
+                var hh = await db.Households.FindAsync(bag.HouseholdId);
+                if (hh is not null)
+                {
+                    hh.BinIsOut = false;
+                    hh.BinIsOutAt = null;
+                }
+            }
+        }
+        else if (next == "cancelled")
+        {
+            var linkedScans = await db.Scans.Where(s => s.SortedBagId == bag.Id).ToListAsync();
+            foreach (var s in linkedScans) s.SortedBagId = null;
+            bag.LinkedScanCount = 0;
+            var stillOnKerb = await db.SortedBags.AnyAsync(b =>
+                b.HouseholdId == bag.HouseholdId && b.Id != bag.Id && b.Status == "on_kerb");
+            if (!stillOnKerb)
+            {
+                var hh = await db.Households.FindAsync(bag.HouseholdId);
+                if (hh is not null)
+                {
+                    hh.BinIsOut = false;
+                    hh.BinIsOutAt = null;
+                }
+            }
+        }
+
+        await db.SaveChangesAsync();
+        return Results.Ok(new
+        {
+            bag.Id,
+            bag.Code,
+            bag.Stream,
+            bag.DeclaredContainers,
+            bag.LinkedScanCount,
+            bag.Status,
+            bag.KerbAt,
+        });
+    }, ctx.RequestAborted);
 }).RequireAuthorization();
 
 app.MapGet("/api/bags/lookup/{code}", async (HttpContext ctx, string code, GoodSortDbContext db) =>
@@ -5046,9 +5091,9 @@ app.MapGet("/api/marketplace/overview", async (GoodSortDbContext db, IConfigurat
         crpActive,
         rateCard = new
         {
-            coexGrossCents = 17.68m,
-            coexRefundCents = 10.00m,
-            coexHandlingFeeCents = 7.68m,
+            coexGrossCents = CrpSettlement.CoexGrossCents,
+            coexRefundCents = CrpSettlement.CoexRefundCents,
+            coexHandlingFeeCents = CrpSettlement.CoexHandlingFeeCents,
             fullScaleSorterCents = CrpSettlement.CrpHouseholdCentsPerContainer,
             currentSorterCents = activeSorterRate,
             launchBonusCents = HouseholdCredit.CentsPerContainer + LaunchBonus.ExtraCentsPerContainer,
@@ -5356,6 +5401,7 @@ app.MapPost("/api/marketplace/runs/{id:guid}/claim", async (HttpContext ctx, Gui
 app.MapPost("/api/marketplace/runs/{id:guid}/release", async (HttpContext ctx, Guid id, GoodSortDbContext db, PricingService pricing, IConfiguration cfg) =>
 {
     var run = await db.Runs
+        .AsNoTracking()
         .Include(r => r.Stops.OrderBy(s => s.Sequence))
         .Include(r => r.DropPoint)
         .FirstOrDefaultAsync(r => r.Id == id);
@@ -5364,24 +5410,28 @@ app.MapPost("/api/marketplace/runs/{id:guid}/release", async (HttpContext ctx, G
     if (run.Status != "claimed")
         return Results.BadRequest(new { error = "Only a claimed run that has not started can be released." });
 
-    run.RunnerId = null;
-    run.ClaimedAt = null;
-    run.LastBriefedAt = null;
-    if (run.ExpiresAt <= DateTime.UtcNow.AddHours(2))
-        run.ExpiresAt = DateTime.UtcNow.AddHours(6);
+    var newExpiresAt = run.ExpiresAt <= DateTime.UtcNow.AddHours(2)
+        ? DateTime.UtcNow.AddHours(6)
+        : run.ExpiresAt;
 
     var minPayoutCents = RunGenerationService.ResolveMinPayoutCents(cfg);
     var repriced = await pricing.CalculateRate(run);
-    run.PerContainerCents = repriced.PerContainerCents;
-    run.EstimatedPayoutCents = repriced.EstimatedPayoutCents;
-    run.PricingTier = repriced.PricingTier;
-    run.LastPricedAt = DateTime.UtcNow;
-    run.Status = repriced.EstimatedPayoutCents >= minPayoutCents
+    var nextStatus = repriced.EstimatedPayoutCents >= minPayoutCents
         ? "available"
         : "below_threshold";
 
-    await db.SaveChangesAsync();
-    return Results.Ok(new { released = true, id = run.Id, status = run.Status });
+    var released = await StatusClaim.TryReleaseClaimedRun(
+        db,
+        run.Id,
+        nextStatus,
+        repriced.PerContainerCents,
+        repriced.EstimatedPayoutCents,
+        repriced.PricingTier,
+        newExpiresAt);
+    if (!released)
+        return Results.BadRequest(new { error = "Only a claimed run that has not started can be released." });
+
+    return Results.Ok(new { released = true, id = run.Id, status = nextStatus });
 }).RequireAuthorization();
 
 // ── Marketplace: Start a run ──
@@ -6471,6 +6521,7 @@ app.MapPost("/api/admin/reset-baseline", async (HttpContext ctx, AdminResetBasel
         db.GrowthEvents.RemoveRange(await db.GrowthEvents.ToListAsync());
         db.OtpCodes.RemoveRange(await db.OtpCodes.ToListAsync());
         db.Bins.RemoveRange(await db.Bins.ToListAsync());
+        db.BuildingSyndicateMessageReports.RemoveRange(await db.BuildingSyndicateMessageReports.ToListAsync());
         db.BuildingSyndicateMessages.RemoveRange(await db.BuildingSyndicateMessages.ToListAsync());
         db.BuildingSyndicateMembers.RemoveRange(await db.BuildingSyndicateMembers.ToListAsync());
         db.BuildingSyndicates.RemoveRange(await db.BuildingSyndicates.ToListAsync());

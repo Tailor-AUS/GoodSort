@@ -613,7 +613,7 @@ export default function AdminRunnersPage() {
     ? Math.max(pricing.bronzeBonus, pricing.silverBonus, pricing.goldBonus, pricing.platinumBonus)
     : 0;
   const effectiveMaxCents = pricing ? pricing.ceilingCents + maxBonus : 0;
-  const baseMarginCents = pricing ? 9.68 - pricing.baseCents : 6.68;
+  const baseMarginCents = pricing ? 10.04 - pricing.baseCents : 7.04;
   const weightSum = pricing
     ? pricing.distanceEfficiencyWeight +
       pricing.binDensityWeight +
@@ -655,7 +655,7 @@ export default function AdminRunnersPage() {
 
         <h1 className="text-2xl font-display font-extrabold text-slate-900 mb-1">Runners &amp; Dispatch</h1>
         <p className="text-[13px] text-slate-500 mb-5">
-          Approve or suspend runners, recover stuck runs, and tune dynamic payout bounds under the 17.68¢ COEX CRP cap.
+          Approve or suspend runners, recover stuck runs, and tune dynamic payout bounds under the 18.04¢ COEX CRP cap.
         </p>
 
         {banner && (
@@ -1198,14 +1198,14 @@ export default function AdminRunnersPage() {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                     <p className="text-[11px] font-bold uppercase tracking-wider opacity-75">
-                      COEX 17.68¢ CRP Margin Guardrail
+                      COEX 18.04¢ CRP Margin Guardrail
                     </p>
                     <span className="text-xs font-bold tabular-nums">
                       Effective max: {effectiveMaxCents}¢/can
                     </span>
                   </div>
                   <p className="text-sm font-bold">
-                    17.68¢ gross − 8.00¢ sorter − 0¢ referrals − {pricing.baseCents}¢ base runner ={" "}
+                    18.04¢ gross − 8.00¢ sorter − 0¢ referrals − {pricing.baseCents}¢ base runner ={" "}
                     <span className={baseMarginCents < 1 ? "text-red-400" : "text-emerald-400"}>
                       {baseMarginCents >= 0 ? "+" : ""}
                       {baseMarginCents.toFixed(2)}¢/can

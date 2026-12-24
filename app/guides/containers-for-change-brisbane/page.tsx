@@ -83,7 +83,7 @@ export default function ContainersForChangeBrisbanePage() {
         Containers for Change in Brisbane, without the depot queue
       </h1>
       <p className="text-[16px] text-slate-700 leading-relaxed mb-4">
-        Most eligible cans and bottles in Queensland never reach a refund point.
+        About a third of eligible drink containers in Queensland never reach a refund point.
         The 10¢ is real. The Saturday queue is why it goes unclaimed.
       </p>
       <p className="text-[16px] text-slate-700 leading-relaxed mb-8">

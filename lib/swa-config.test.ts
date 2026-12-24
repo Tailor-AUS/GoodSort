@@ -51,6 +51,7 @@ test("it still declares the headers that were missing in production", () => {
 
   for (const name of [
     "Content-Security-Policy",
+    "Strict-Transport-Security",
     "X-Frame-Options",
     "Referrer-Policy",
     "Permissions-Policy",

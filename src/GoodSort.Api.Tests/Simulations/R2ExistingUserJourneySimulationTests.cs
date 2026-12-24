@@ -28,6 +28,7 @@ namespace GoodSort.Api.Tests.Simulations;
 /// - Returns cleanly to /sort dashboard; verifies refreshed ledger balance.
 /// - Audits expired credentials, 401 handling, and the client-side retake loop defect.
 /// </summary>
+[Collection("simulation")]
 public class R2ExistingUserJourneySimulationTests : IDisposable
 {
     private readonly JourneySimulationHost _host;

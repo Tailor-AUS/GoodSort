@@ -664,10 +664,10 @@ export default function AdminPage() {
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-violet-700">
-                  COEX Secondary-Sorted CRP Settlement Ledger (17.68¢/can)
+                  COEX Secondary-Sorted CRP Settlement Ledger (18.04¢/can)
                 </p>
                 <p className="text-[14px] font-extrabold text-slate-900">
-                  10.00¢ COEX Refund + 7.68¢ Handling = 17.68¢ → {crpLedger.activeHouseholdRateCents}¢ Sorter · 0¢ Referrals (Points) · 3¢ Runner · +6.68¢ CRP Margin
+                  10.00¢ COEX Refund + 8.04¢ Handling = 18.04¢ → {crpLedger.activeHouseholdRateCents}¢ Sorter · 0¢ Referrals (Points) · 3¢ Runner · +7.04¢ CRP Margin
                 </p>
               </div>
               <span
@@ -677,7 +677,7 @@ export default function AdminPage() {
                     : "bg-amber-50 text-amber-800 border-amber-200"
                 }`}
               >
-                {crpLedger.crpActive ? "COEX CRP Active (8¢ Sorter)" : "CRP Building — Pre-CCA Mode (8¢ home sorter + pro-forma 17.68¢)"}
+                {crpLedger.crpActive ? "COEX CRP Active (8¢ Sorter)" : "CRP Building — Pre-CCA Mode (8¢ home sorter + pro-forma 18.04¢)"}
               </span>
             </div>
 
@@ -704,13 +704,13 @@ export default function AdminPage() {
                 <p className="text-lg font-display font-extrabold text-emerald-800">
                   ${crpLedger.totals.proFormaCoexGrossDollars.toFixed(2)}
                 </p>
-                <p className="text-[10px] text-emerald-700 uppercase tracking-wider">17.68¢ Gross</p>
+                <p className="text-[10px] text-emerald-700 uppercase tracking-wider">18.04¢ Gross</p>
               </div>
               <div className="bg-violet-50 rounded-lg p-3 border border-violet-100">
                 <p className="text-lg font-display font-extrabold text-violet-800">
                   ${crpLedger.totals.proFormaCrpNetMarginDollars.toFixed(2)}
                 </p>
-                <p className="text-[10px] text-violet-700 uppercase tracking-wider">+6.68¢ Margin</p>
+                <p className="text-[10px] text-violet-700 uppercase tracking-wider">+7.04¢ Margin</p>
               </div>
             </div>
 

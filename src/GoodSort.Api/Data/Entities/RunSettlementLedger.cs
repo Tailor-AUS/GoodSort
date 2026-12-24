@@ -2,7 +2,7 @@ namespace GoodSort.Api.Data.Entities;
 
 /// <summary>
 /// Immutable per-run settlement audit row capturing exact COEX Secondary-Sorted CRP
-/// revenue (17.68¢/container = 10.00¢ scheme refund + 7.68¢ handling fee in basis
+/// revenue (18.04¢/container = 10.00¢ scheme refund + 8.04¢ handling fee in basis
 /// points, where 100 bp = 1¢) alongside Sorter, Container Mafia, and Runner payouts.
 /// </summary>
 public class RunSettlementLedger
@@ -15,7 +15,7 @@ public class RunSettlementLedger
     public string AreaName { get; set; } = "";
 
     /// <summary>
-    /// "coex_crp" when COEX_CRP_ACTIVE=true (17.68¢/container live CCA);
+    /// "coex_crp" when COEX_CRP_ACTIVE=true (18.04¢/container live CCA);
     /// "open_depot" pre-CCA while COEX CRP approval is pending.
     /// </summary>
     public string SettlementMode { get; set; } = "open_depot";
@@ -26,7 +26,7 @@ public class RunSettlementLedger
     public int BagsVerified { get; set; }
     public int DiscrepancyStops { get; set; }
 
-    // Basis points: 100 bp = 1.00¢, 1768 bp = 17.68¢, 10000 bp = $1.00
+    // Basis points: 100 bp = 1.00¢, 1804 bp = 18.04¢, 10000 bp = $1.00
     public long CoexRefundBasisPoints { get; set; }
     public long CoexHandlingFeeBasisPoints { get; set; }
     public long GrossRevenueBasisPoints { get; set; }

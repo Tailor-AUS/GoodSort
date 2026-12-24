@@ -1,8 +1,12 @@
 using GoodSort.Api.Data;
 using GoodSort.Api.Data.Entities;
+using GoodSort.Api.Endpoints;
 using GoodSort.Api.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace GoodSort.Api.Tests;
 
@@ -432,5 +436,288 @@ public class SqlConcurrencyTests : IClassFixture<SqlServerFixture>
         Assert.Equal(3, results.Count(ok => ok));
         Assert.Equal(3, payouts);
         Assert.Equal(0, cleared);
+    }
+
+    private sealed class DevTestHostEnvironment : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = Environments.Development;
+        public string ApplicationName { get; set; } = "GoodSort.Api.Tests";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    [SkippableFact]
+    public async Task Concurrent_valid_otp_verifications_redeem_the_code_exactly_once()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var email = $"otp-race-{Guid.NewGuid():N}@example.test";
+        var cfg = OpenPayouts();
+        string code;
+        await using (var seed = _sql.NewContext())
+        {
+            var auth = new AuthService(seed, cfg, NullLogger<AuthService>.Instance, new DevTestHostEnvironment());
+            var (ok, _, devCode) = await auth.SendOtp(email);
+            Assert.True(ok);
+            code = devCode!;
+        }
+
+        var results = await Concurrently(Concurrency, async db =>
+        {
+            var auth = new AuthService(db, cfg, NullLogger<AuthService>.Instance, new DevTestHostEnvironment());
+            var (token, _, _) = await auth.VerifyOtp(email, code);
+            return token is not null;
+        });
+
+        Assert.Equal(1, results.Count(ok => ok));
+
+        await using var check = _sql.NewContext();
+        Assert.Equal(1, await check.Profiles.AsNoTracking().CountAsync(p => p.Email == email));
+        Assert.True((await check.OtpCodes.AsNoTracking().FirstAsync(o => o.Email == email)).Used);
+    }
+
+    [SkippableFact]
+    public async Task Concurrent_wrong_otp_attempts_never_exceed_five_attempt_lockout()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var email = $"otp-lock-{Guid.NewGuid():N}@example.test";
+        var cfg = OpenPayouts();
+        string code;
+        await using (var seed = _sql.NewContext())
+        {
+            var auth = new AuthService(seed, cfg, NullLogger<AuthService>.Instance, new DevTestHostEnvironment());
+            var (ok, _, devCode) = await auth.SendOtp(email);
+            Assert.True(ok);
+            code = devCode!;
+        }
+
+        var wrong = code == "000000" ? "111111" : "000000";
+        await Concurrently(Concurrency, async db =>
+        {
+            var auth = new AuthService(db, cfg, NullLogger<AuthService>.Instance, new DevTestHostEnvironment());
+            var (token, _, _) = await auth.VerifyOtp(email, wrong);
+            return token is not null;
+        });
+
+        await using var check = _sql.NewContext();
+        var row = await check.OtpCodes.AsNoTracking().FirstAsync(o => o.Email == email);
+        Assert.True(row.Used);
+        Assert.Equal(6, row.Attempts);
+
+        // Even the real code must now fail because all 5 attempts are exhausted and the code is locked.
+        await using var finalDb = _sql.NewContext();
+        var finalAuth = new AuthService(finalDb, cfg, NullLogger<AuthService>.Instance, new DevTestHostEnvironment());
+        var (finalToken, _, _) = await finalAuth.VerifyOtp(email, code);
+        Assert.Null(finalToken);
+    }
+
+    [SkippableFact]
+    public async Task Concurrent_release_and_start_on_claimed_run_cannot_both_succeed()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var runId = await _sql.SeedRun("claimed");
+        var results = await Concurrently(Concurrency, async db =>
+            await StatusClaim.TryReleaseClaimedRun(db, runId, "available", 3, 3000, 1, DateTime.UtcNow.AddHours(6)));
+
+        Assert.Equal(1, results.Count(ok => ok));
+
+        await using var check = _sql.NewContext();
+        var run = await check.Runs.AsNoTracking().FirstAsync(r => r.Id == runId);
+        Assert.Equal("available", run.Status);
+        Assert.Null(run.RunnerId);
+    }
+
+    [SkippableFact]
+    public async Task Concurrent_syndicate_reports_from_same_member_increment_flag_count_once()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var authorProfile = await _sql.SeedProfile(0);
+        var reporterProfile = await _sql.SeedProfile(0);
+        Guid messageId;
+        Guid reporterMemberId;
+
+        await using (var seed = _sql.NewContext())
+        {
+            var syn = new BuildingSyndicate
+            {
+                BuildingKey = $"100 test st|sub-{Guid.NewGuid():N}",
+                DisplayName = "100 Test St",
+                Suburb = "MOOROOKA",
+                Status = SyndicateStatuses.Official,
+            };
+            var author = new BuildingSyndicateMember
+            {
+                Syndicate = syn,
+                ProfileId = authorProfile,
+                AnonHandle = "Sorter #1",
+                Role = SyndicateRoles.Captain,
+                Status = SyndicateMemberStatuses.Approved,
+            };
+            var reporter = new BuildingSyndicateMember
+            {
+                Syndicate = syn,
+                ProfileId = reporterProfile,
+                AnonHandle = "Sorter #2",
+                Role = SyndicateRoles.Member,
+                Status = SyndicateMemberStatuses.Approved,
+            };
+            var msg = new BuildingSyndicateMessage
+            {
+                Syndicate = syn,
+                MemberId = author.Id,
+                AnonHandle = author.AnonHandle,
+                Kind = "chat",
+                Body = "Bags in lobby.",
+            };
+            seed.BuildingSyndicates.Add(syn);
+            seed.BuildingSyndicateMembers.AddRange(author, reporter);
+            seed.BuildingSyndicateMessages.Add(msg);
+            await seed.SaveChangesAsync();
+            messageId = msg.Id;
+            reporterMemberId = reporter.Id;
+        }
+
+        var results = await Concurrently(Concurrency, db =>
+            BuildingSyndicateEndpoints.TryReportMessageAsync(db, messageId, reporterMemberId));
+
+        Assert.Equal(1, results.Count(r => !r.Duplicate));
+
+        await using var check = _sql.NewContext();
+        var finalMsg = await check.BuildingSyndicateMessages.AsNoTracking().FirstAsync(m => m.Id == messageId);
+        Assert.Equal(1, finalMsg.FlagCount);
+        Assert.False(finalMsg.Hidden);
+        Assert.Equal(1, await check.BuildingSyndicateMessageReports.AsNoTracking()
+            .CountAsync(r => r.MessageId == messageId && r.MemberId == reporterMemberId));
+    }
+
+    [SkippableFact]
+    public async Task Concurrent_syndicate_approvals_emit_single_join_message()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var captainProfile = await _sql.SeedProfile(0);
+        var pendingProfile = await _sql.SeedProfile(0);
+        Guid syndicateId;
+        Guid pendingMemberId;
+
+        await using (var seed = _sql.NewContext())
+        {
+            var syn = new BuildingSyndicate
+            {
+                BuildingKey = $"101 test st|sub-{Guid.NewGuid():N}",
+                DisplayName = "101 Test St",
+                Suburb = "ANNERLEY",
+                Status = SyndicateStatuses.Detected,
+            };
+            var captain = new BuildingSyndicateMember
+            {
+                Syndicate = syn,
+                ProfileId = captainProfile,
+                AnonHandle = "Sorter #1",
+                Role = SyndicateRoles.Captain,
+                Status = SyndicateMemberStatuses.Approved,
+            };
+            var pending = new BuildingSyndicateMember
+            {
+                Syndicate = syn,
+                ProfileId = pendingProfile,
+                AnonHandle = "Sorter #2",
+                Role = SyndicateRoles.Member,
+                Status = SyndicateMemberStatuses.Pending,
+            };
+            seed.BuildingSyndicates.Add(syn);
+            seed.BuildingSyndicateMembers.AddRange(captain, pending);
+            await seed.SaveChangesAsync();
+            syndicateId = syn.Id;
+            pendingMemberId = pending.Id;
+        }
+
+        var results = await Concurrently(Concurrency, db =>
+            BuildingSyndicateEndpoints.TryDecideMemberAsync(
+                db, syndicateId, captainProfile, isAdmin: false, pendingMemberId, "approve"));
+
+        Assert.All(results, r => Assert.True(r.Ok));
+
+        await using var check = _sql.NewContext();
+        var joinMsgs = await check.BuildingSyndicateMessages.AsNoTracking()
+            .CountAsync(m => m.SyndicateId == syndicateId && m.Body == "Sorter #2 joined the building syndicate.");
+        Assert.Equal(1, joinMsgs);
+    }
+
+    [SkippableFact]
+    public async Task Concurrent_mutual_captain_rejections_always_leave_at_least_one_captain()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var capAProfile = await _sql.SeedProfile(0);
+        var capBProfile = await _sql.SeedProfile(0);
+        Guid syndicateId;
+        Guid capAMemberId;
+        Guid capBMemberId;
+
+        await using (var seed = _sql.NewContext())
+        {
+            var syn = new BuildingSyndicate
+            {
+                BuildingKey = $"102 test st|sub-{Guid.NewGuid():N}",
+                DisplayName = "102 Test St",
+                Suburb = "TARRAGINDI",
+                Status = SyndicateStatuses.Official,
+            };
+            var capA = new BuildingSyndicateMember
+            {
+                Syndicate = syn,
+                ProfileId = capAProfile,
+                AnonHandle = "Sorter #1",
+                Role = SyndicateRoles.Captain,
+                Status = SyndicateMemberStatuses.Approved,
+            };
+            var capB = new BuildingSyndicateMember
+            {
+                Syndicate = syn,
+                ProfileId = capBProfile,
+                AnonHandle = "Sorter #2",
+                Role = SyndicateRoles.Captain,
+                Status = SyndicateMemberStatuses.Approved,
+            };
+            seed.BuildingSyndicates.Add(syn);
+            seed.BuildingSyndicateMembers.AddRange(capA, capB);
+            await seed.SaveChangesAsync();
+            syndicateId = syn.Id;
+            capAMemberId = capA.Id;
+            capBMemberId = capB.Id;
+        }
+
+        using var gate = new SemaphoreSlim(0, 2);
+        var taskA = Task.Run(async () =>
+        {
+            await using var db = _sql.NewContext();
+            await gate.WaitAsync();
+            return await BuildingSyndicateEndpoints.TryDecideMemberAsync(
+                db, syndicateId, capAProfile, isAdmin: false, capBMemberId, "reject");
+        });
+        var taskB = Task.Run(async () =>
+        {
+            await using var db = _sql.NewContext();
+            await gate.WaitAsync();
+            return await BuildingSyndicateEndpoints.TryDecideMemberAsync(
+                db, syndicateId, capBProfile, isAdmin: false, capAMemberId, "reject");
+        });
+
+        await Task.Delay(150);
+        gate.Release(2);
+        var outcomes = await Task.WhenAll(taskA, taskB);
+
+        Assert.Equal(1, outcomes.Count(o => o.Ok));
+
+        await using var check = _sql.NewContext();
+        var remainingCaptains = await check.BuildingSyndicateMembers.AsNoTracking()
+            .CountAsync(m => m.SyndicateId == syndicateId
+                && m.Status == SyndicateMemberStatuses.Approved
+                && m.Role == SyndicateRoles.Captain);
+        Assert.Equal(1, remainingCaptains);
     }
 }
