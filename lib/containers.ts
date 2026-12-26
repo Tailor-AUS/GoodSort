@@ -287,10 +287,10 @@ const QLD_EXCLUDED_PRODUCT_REGEX =
 const MILK_PRODUCT_REGEX = /\b(?:milk|dairy)\b/i;
 const FLAVOURED_MILK_REGEX =
   /\b(?:chocolate|choc|strawberry|iced\s*coffee|coffee|vanilla|banana|mocha|caramel|honeycomb|malt|flavoured|flavored|baileys|liqueur)\b/i;
-const JUICE_PRODUCT_REGEX = /\b(?:juice|nectar)\b/i;
-// Under FSANZ Standard 2.6.1, "fruit drink" / "juice drink" is <90% juice (QLD eligible up to 3L),
-// whereas "fruit juice" / "orange juice" / "sparkling apple juice" is >=90% juice (excluded >=1L in QLD).
-const JUICE_DRINK_REGEX = /\b(?:juice|fruit|nectar)\s+drinks?\b/i;
+const JUICE_PRODUCT_REGEX = /\bjuice\b/i;
+// Under FSANZ Standard 2.6.1, "fruit drink" / "juice drink" and fruit nectars are <90% juice
+// (QLD eligible up to 3L), whereas "fruit juice" / "orange juice" / "sparkling apple juice" is >=90% juice (excluded >=1L in QLD).
+const JUICE_DRINK_REGEX = /\b(?:juice|fruit)\s+drinks?\b/i;
 const EXPLICIT_PURE_JUICE_REGEX =
   /\b(?:100%|pure\s+(?:[a-z]+\s+)?juice|freshly\s+squeezed)\b/i;
 

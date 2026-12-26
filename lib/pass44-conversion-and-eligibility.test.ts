@@ -111,6 +111,21 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
     );
     assert.equal(
       assessQldBarcodeEligibility({
+        barcode: "9300633200089",
+        name: "Mango Nectar 1L",
+        brand: "Golden Circle",
+        size_ml: 1000,
+        material: "liquid_paperboard",
+        weight_g: 30,
+        refund_cents: 8,
+        source: "openfoodfacts",
+        confidence: "high",
+        sizeKnown: true,
+      }).status,
+      "eligible",
+    );
+    assert.equal(
+      assessQldBarcodeEligibility({
         barcode: "9300633200034",
         name: "100% Pure Orange Juice 2L",
         brand: "Daily Juice",
