@@ -23,4 +23,6 @@ ENV BUILD_TIME=$BUILD_TIME
 
 ENV ASPNETCORE_URLS=http://+:8080
 EXPOSE 8080
+# Run as the built-in non-root 'app' user (UID 1654 in mcr.microsoft.com/dotnet/aspnet:9.0).
+USER $APP_UID
 ENTRYPOINT ["dotnet", "GoodSort.Api.dll"]

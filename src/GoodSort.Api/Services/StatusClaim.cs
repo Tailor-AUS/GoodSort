@@ -1,4 +1,5 @@
 using GoodSort.Api.Data;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace GoodSort.Api.Services;
@@ -209,6 +210,196 @@ public static class StatusClaim
             });
         }
     }
+
+    /// <summary>
+    /// Atomically transitions a claimed marketplace run to <c>in_progress</c>,
+    /// preventing concurrent runner/admin release or double-start requests from
+    /// clobbering status or runner assignment.
+    /// </summary>
+    public static async Task<bool> TryStartRun(
+        GoodSortDbContext db,
+        Guid runId,
+        Guid? expectedRunnerId,
+        DateTime startedAt)
+    {
+        try
+        {
+            var query = db.Runs.Where(r => r.Id == runId && r.Status == "claimed");
+            if (expectedRunnerId is Guid rid)
+                query = query.Where(r => r.RunnerId == rid);
+
+            var rows = await query.ExecuteUpdateAsync(s => s
+                .SetProperty(r => r.Status, "in_progress")
+                .SetProperty(r => r.StartedAt, startedAt));
+            return rows > 0;
+        }
+        catch (InvalidOperationException)
+        {
+            return await FallbackClaim(db, async () =>
+            {
+                var run = await db.Runs.FirstOrDefaultAsync(r =>
+                    r.Id == runId
+                    && r.Status == "claimed"
+                    && (expectedRunnerId == null || r.RunnerId == expectedRunnerId));
+                if (run is null) return false;
+                run.Status = "in_progress";
+                run.StartedAt = startedAt;
+                return true;
+            });
+        }
+    }
+
+    /// <summary>
+    /// Atomically transitions an <c>in_progress</c> marketplace run to <c>delivering</c>,
+    /// preventing concurrent admin force-release from being overwritten back to delivering.
+    /// </summary>
+    public static async Task<bool> TryDeliverRun(
+        GoodSortDbContext db,
+        Guid runId,
+        Guid? expectedRunnerId)
+    {
+        try
+        {
+            var query = db.Runs.Where(r => r.Id == runId && r.Status == "in_progress");
+            if (expectedRunnerId is Guid rid)
+                query = query.Where(r => r.RunnerId == rid);
+
+            var rows = await query.ExecuteUpdateAsync(s => s
+                .SetProperty(r => r.Status, "delivering"));
+            return rows > 0;
+        }
+        catch (InvalidOperationException)
+        {
+            return await FallbackClaim(db, async () =>
+            {
+                var run = await db.Runs.FirstOrDefaultAsync(r =>
+                    r.Id == runId
+                    && r.Status == "in_progress"
+                    && (expectedRunnerId == null || r.RunnerId == expectedRunnerId));
+                if (run is null) return false;
+                run.Status = "delivering";
+                return true;
+            });
+        }
+    }
+
+    /// <summary>
+    /// Atomically transitions a <c>delivering</c> marketplace run to <c>completed</c>
+    /// together with its depot-verified count and docket reference, preventing races
+    /// against admin force-release or double-submit.
+    /// </summary>
+    public static async Task<bool> TryCompleteRun(
+        GoodSortDbContext db,
+        Guid runId,
+        Guid? expectedRunnerId,
+        int actualContainers,
+        int? depotVerifiedContainers,
+        string? coexDocketRef,
+        DateTime completedAt)
+    {
+        try
+        {
+            var query = db.Runs.Where(r => r.Id == runId && r.Status == "delivering");
+            if (expectedRunnerId is Guid rid)
+                query = query.Where(r => r.RunnerId == rid);
+
+            var rows = await query.ExecuteUpdateAsync(s => s
+                .SetProperty(r => r.Status, "completed")
+                .SetProperty(r => r.CompletedAt, completedAt)
+                .SetProperty(r => r.DeliveredAt, completedAt)
+                .SetProperty(r => r.ActualContainers, actualContainers)
+                .SetProperty(r => r.DepotVerifiedContainers, depotVerifiedContainers)
+                .SetProperty(r => r.CoexDocketRef, coexDocketRef));
+            return rows > 0;
+        }
+        catch (InvalidOperationException)
+        {
+            return await FallbackClaim(db, async () =>
+            {
+                var run = await db.Runs.FirstOrDefaultAsync(r =>
+                    r.Id == runId
+                    && r.Status == "delivering"
+                    && (expectedRunnerId == null || r.RunnerId == expectedRunnerId));
+                if (run is null) return false;
+                run.Status = "completed";
+                run.CompletedAt = completedAt;
+                run.DeliveredAt = completedAt;
+                run.ActualContainers = actualContainers;
+                run.DepotVerifiedContainers = depotVerifiedContainers;
+                run.CoexDocketRef = coexDocketRef;
+                return true;
+            });
+        }
+    }
+
+    /// <summary>
+    /// Acquires a transaction-scoped SQL Server row lock (<c>UPDLOCK, ROWLOCK</c>) on
+    /// <c>[Runs]</c> inside <see cref="Atomic.RunAsync{T}"/> so multi-statement operations
+    /// such as admin force-release strictly serialise against concurrent run transitions.
+    /// </summary>
+    public static async Task AcquireRunRowLockAsync(GoodSortDbContext db, Guid runId, CancellationToken ct = default)
+    {
+        if (IsInMemory(db)) return;
+
+        await db.Runs
+            .FromSqlInterpolated($"SELECT * FROM [Runs] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {runId}")
+            .AsNoTracking()
+            .Select(r => r.Id)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    /// <summary>
+    /// Atomically marks a <c>pending</c> or <c>processing</c> cashout request as <c>paid</c>
+    /// so concurrent <c>/mark-paid</c> and <c>/cancel</c> or <c>/refund</c> requests can
+    /// never both succeed and double-credit <c>ClearedCents</c>.
+    /// </summary>
+    public static async Task<bool> TryMarkCashoutPaid(GoodSortDbContext db, Guid id)
+    {
+        var paidAt = DateTime.UtcNow;
+        try
+        {
+            var rows = await db.CashoutRequests
+                .Where(c => c.Id == id && (c.Status == "processing" || c.Status == "pending"))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(c => c.Status, "paid")
+                    .SetProperty(c => c.ProcessedAt, c => c.ProcessedAt ?? paidAt));
+            return rows > 0;
+        }
+        catch (InvalidOperationException)
+        {
+            return await FallbackClaim(db, async () =>
+            {
+                var row = await db.CashoutRequests.FirstOrDefaultAsync(c =>
+                    c.Id == id && (c.Status == "processing" || c.Status == "pending"));
+                if (row is null) return false;
+                row.Status = "paid";
+                row.ProcessedAt ??= paidAt;
+                return true;
+            });
+        }
+    }
+
+    /// <summary>
+    /// Returns true when <paramref name="ex"/> represents a SQL Server unique/PK
+    /// violation (2627 / 2601) — or an InMemory duplicate key error — rather than a
+    /// transient SQL deadlock or timeout that should be allowed to retry.
+    /// </summary>
+    public static bool IsDuplicateKeyViolation(GoodSortDbContext db, Exception ex)
+    {
+        if (ex is DbUpdateException dbEx)
+        {
+            for (Exception? cur = dbEx.InnerException; cur is not null; cur = cur.InnerException)
+            {
+                if (cur is SqlException sqlEx && (sqlEx.Number == 2627 || sqlEx.Number == 2601))
+                    return true;
+            }
+        }
+
+        return IsInMemory(db) && ex is ArgumentException or InvalidOperationException;
+    }
+
+    public static bool IsInMemory(GoodSortDbContext db) =>
+        db.Database.ProviderName?.Contains("InMemory", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>
     /// Atomically binds a profile's first household (<c>HouseholdId == null</c>),

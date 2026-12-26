@@ -720,4 +720,135 @@ public class SqlConcurrencyTests : IClassFixture<SqlServerFixture>
                 && m.Role == SyndicateRoles.Captain);
         Assert.Equal(1, remainingCaptains);
     }
+
+    [SkippableFact]
+    public async Task Concurrent_mark_paid_and_cancel_cashout_have_exactly_one_winner()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var userId = await _sql.SeedProfile(clearedCents: 2500);
+        Guid cashoutId;
+        await using (var seed = _sql.NewContext())
+        {
+            var row = new CashoutRequest
+            {
+                UserId = userId,
+                AmountCents = 2500,
+                PayoutMethod = "aba",
+                Bsb = "084234",
+                AccountNumber = "123456789",
+                AccountName = "CONCURRENT TEST",
+                Status = "processing",
+            };
+            seed.CashoutRequests.Add(row);
+            await seed.SaveChangesAsync();
+            cashoutId = row.Id;
+        }
+
+        using var gate = new SemaphoreSlim(0, Concurrency);
+        var tasks = Enumerable.Range(0, Concurrency).Select(async i =>
+        {
+            await using var db = _sql.NewContext();
+            await gate.WaitAsync();
+            var isPaidOp = i % 2 == 0;
+            var won = isPaidOp
+                ? await StatusClaim.TryMarkCashoutPaid(db, cashoutId)
+                : await StatusClaim.TryCancelCashout(db, cashoutId, allowProcessing: true);
+            return (isPaidOp, won);
+        }).ToArray();
+
+        await Task.Delay(150);
+        gate.Release(Concurrency);
+        var outcomes = await Task.WhenAll(tasks);
+
+        var paidWins = outcomes.Count(o => o.isPaidOp && o.won);
+        var cancelWins = outcomes.Count(o => !o.isPaidOp && o.won);
+        Assert.Equal(1, paidWins + cancelWins);
+
+        await using var check = _sql.NewContext();
+        var finalRow = await check.CashoutRequests.AsNoTracking().FirstAsync(c => c.Id == cashoutId);
+        Assert.Equal(paidWins == 1 ? "paid" : "cancelled", finalRow.Status);
+        Assert.NotNull(finalRow.ProcessedAt);
+    }
+
+    [SkippableFact]
+    public async Task Concurrent_start_and_release_of_claimed_run_have_exactly_one_winner()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var runId = await _sql.SeedRun("claimed");
+        var runnerId = await _sql.SeedRunnerProfile();
+        await using (var seed = _sql.NewContext())
+        {
+            var run = await seed.Runs.FirstAsync(r => r.Id == runId);
+            run.RunnerId = runnerId;
+            await seed.SaveChangesAsync();
+        }
+
+        using var gate = new SemaphoreSlim(0, Concurrency);
+        var tasks = Enumerable.Range(0, Concurrency).Select(async i =>
+        {
+            await using var db = _sql.NewContext();
+            await gate.WaitAsync();
+            var isStart = i % 2 == 0;
+            var won = isStart
+                ? await StatusClaim.TryStartRun(db, runId, runnerId, DateTime.UtcNow)
+                : await StatusClaim.TryReleaseClaimedRun(db, runId, "available", 3, 3000, 1, DateTime.UtcNow.AddHours(6));
+            return (isStart, won);
+        }).ToArray();
+
+        await Task.Delay(150);
+        gate.Release(Concurrency);
+        var outcomes = await Task.WhenAll(tasks);
+
+        var startWins = outcomes.Count(o => o.isStart && o.won);
+        var releaseWins = outcomes.Count(o => !o.isStart && o.won);
+        Assert.Equal(1, startWins + releaseWins);
+
+        await using var check = _sql.NewContext();
+        var finalRun = await check.Runs.AsNoTracking().FirstAsync(r => r.Id == runId);
+        if (startWins == 1)
+        {
+            Assert.Equal("in_progress", finalRun.Status);
+            Assert.Equal(runnerId, finalRun.RunnerId);
+            Assert.NotNull(finalRun.StartedAt);
+        }
+        else
+        {
+            Assert.Equal("available", finalRun.Status);
+            Assert.Null(finalRun.RunnerId);
+        }
+    }
+
+    [SkippableFact]
+    public async Task Concurrent_deliver_and_complete_transitions_succeed_once_each()
+    {
+        Skip.IfNot(_sql.Available, SqlServerFixture.SkipReason);
+
+        var runId = await _sql.SeedRun("in_progress");
+        var runnerId = await _sql.SeedRunnerProfile();
+        await using (var seed = _sql.NewContext())
+        {
+            var run = await seed.Runs.FirstAsync(r => r.Id == runId);
+            run.RunnerId = runnerId;
+            await seed.SaveChangesAsync();
+        }
+
+        var deliverWins = await Concurrently(Concurrency, db =>
+            StatusClaim.TryDeliverRun(db, runId, runnerId));
+        Assert.Equal(1, deliverWins.Count(w => w));
+
+        var completeWins = await Concurrently(Concurrency, db =>
+            StatusClaim.TryCompleteRun(db, runId, runnerId, 120, 120, "COEX-SQL-43", DateTime.UtcNow));
+        Assert.Equal(1, completeWins.Count(w => w));
+
+        await using var check = _sql.NewContext();
+        var finalRun = await check.Runs.AsNoTracking().FirstAsync(r => r.Id == runId);
+        Assert.Equal("completed", finalRun.Status);
+        Assert.Equal(120, finalRun.ActualContainers);
+        Assert.Equal(120, finalRun.DepotVerifiedContainers);
+        Assert.Equal("COEX-SQL-43", finalRun.CoexDocketRef);
+        Assert.NotNull(finalRun.CompletedAt);
+        Assert.NotNull(finalRun.DeliveredAt);
+    }
 }
