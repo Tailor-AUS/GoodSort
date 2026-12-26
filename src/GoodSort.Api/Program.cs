@@ -6699,7 +6699,14 @@ static double HaversineKm(double lat1, double lng1, double lat2, double lng2)
 static string SanitizeProfileName(string? raw)
 {
     var clean = CashoutService.SanitizeSingleLine(raw);
-    return clean.Length > 120 ? clean[..120].TrimEnd() : clean;
+    if (clean.Length == 0) return "";
+    var sb = new StringBuilder(Math.Min(clean.Length, 120));
+    foreach (var rune in clean.EnumerateRunes())
+    {
+        if (sb.Length + rune.Utf16SequenceLength > 120) break;
+        sb.Append(rune);
+    }
+    return sb.ToString().TrimEnd();
 }
 
 static void ResetHouseholdForRetry(Household household)

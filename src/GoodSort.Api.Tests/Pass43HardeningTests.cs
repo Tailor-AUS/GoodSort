@@ -162,6 +162,14 @@ public class Pass43HardeningTests : IClassFixture<Pass43HardeningTests.Pass43Hos
         Assert.StartsWith("Alice Bob ZZZ", patchedName);
         Assert.True(patchedName.Length <= 120);
 
+        // Surrogate-pair boundary: 119 ASCII chars + 2-code-unit emoji (121 UTF-16 units) must not leave a lone surrogate
+        var emojiBoundary = new string('A', 119) + "🌿";
+        var emojiPatchRes = await member.Client.PatchAsJsonAsync($"/api/profiles/{member.ProfileId}", new { name = emojiBoundary });
+        Assert.Equal(HttpStatusCode.OK, emojiPatchRes.StatusCode);
+        var emojiName = (await emojiPatchRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("name").GetString()!;
+        Assert.Equal(new string('A', 119), emojiName);
+        Assert.DoesNotContain(emojiName, char.IsSurrogate);
+
         // Delete and recreate via POST /api/profiles with dirty overlong input
         Assert.Equal(HttpStatusCode.OK, (await member.Client.DeleteAsync($"/api/profiles/{member.ProfileId}")).StatusCode);
         var createRes = await member.Client.PostAsJsonAsync("/api/profiles", new { name = "Charlie\r\nLine2 " + new string('A', 250) });
