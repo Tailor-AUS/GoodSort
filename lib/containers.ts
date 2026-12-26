@@ -288,9 +288,11 @@ const MILK_PRODUCT_REGEX = /\b(?:milk|dairy)\b/i;
 const FLAVOURED_MILK_REGEX =
   /\b(?:chocolate|choc|strawberry|iced\s*coffee|coffee|vanilla|banana|mocha|caramel|honeycomb|malt|flavoured|flavored|baileys|liqueur)\b/i;
 const JUICE_PRODUCT_REGEX = /\b(?:juice|nectar)\b/i;
-const JUICE_DRINK_REGEX = /\b(?:juice\s+drink|fruit\s+drink|nectar\s+drink|sparkling|soda|punch|iced\s+tea)\b/i;
+// Under FSANZ Standard 2.6.1, "fruit drink" / "juice drink" is <90% juice (QLD eligible up to 3L),
+// whereas "fruit juice" / "orange juice" / "sparkling apple juice" is >=90% juice (excluded >=1L in QLD).
+const JUICE_DRINK_REGEX = /\b(?:juice|fruit|nectar)\s+drinks?\b/i;
 const EXPLICIT_PURE_JUICE_REGEX =
-  /\b(?:100%\s*(?:pure\s+)?(?:fruit|vegetable|orange|apple|pineapple|grape|cranberry|tomato|mango|tropical)?\s*juice|pure\s+(?:fruit|vegetable|orange|apple|pineapple|grape|cranberry|tomato|mango|tropical)?\s*juice|freshly\s+squeezed\s+juice)\b/i;
+  /\b(?:100%|pure\s+(?:[a-z]+\s+)?juice|freshly\s+squeezed)\b/i;
 
 /**
  * Assess QLD Containers for Change eligibility for a barcode lookup before
@@ -340,17 +342,13 @@ export function assessQldBarcodeEligibility(container: Container): QldBarcodeEli
     }
   }
 
-  if (JUICE_PRODUCT_REGEX.test(descriptor) && sizeKnown && container.size_ml >= 1000 && !JUICE_DRINK_REGEX.test(descriptor)) {
-    if (EXPLICIT_PURE_JUICE_REGEX.test(descriptor)) {
+  if (JUICE_PRODUCT_REGEX.test(descriptor) && sizeKnown && container.size_ml >= 1000) {
+    if (!JUICE_DRINK_REGEX.test(descriptor) || EXPLICIT_PURE_JUICE_REGEX.test(descriptor)) {
       return {
         status: "ineligible",
-        reason: "Pure fruit & vegetable juice containers 1L or larger aren't eligible in QLD.",
+        reason: "Pure fruit & vegetable juice containers 1L or larger aren't eligible in QLD (fruit juice drinks under 90% juice are eligible).",
       };
     }
-    return {
-      status: "unverified",
-      reason: "In QLD, 1L+ fruit drinks (<90% juice) are eligible while 100% pure juice is excluded — check for the 10¢ mark or snap a Photo AI scan.",
-    };
   }
 
   if (!sizeKnown) {

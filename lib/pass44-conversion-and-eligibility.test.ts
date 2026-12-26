@@ -126,6 +126,51 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
     );
     assert.equal(
       assessQldBarcodeEligibility({
+        barcode: "9300633200058",
+        name: "Orange Juice 2L",
+        brand: "Daily Juice",
+        size_ml: 2000,
+        material: "pet",
+        weight_g: 42,
+        refund_cents: 8,
+        source: "openfoodfacts",
+        confidence: "high",
+        sizeKnown: true,
+      }).status,
+      "ineligible",
+    );
+    assert.equal(
+      assessQldBarcodeEligibility({
+        barcode: "9300633200065",
+        name: "Freshly Squeezed Orange Juice 2L",
+        brand: "Daily Juice",
+        size_ml: 2000,
+        material: "pet",
+        weight_g: 42,
+        refund_cents: 8,
+        source: "openfoodfacts",
+        confidence: "high",
+        sizeKnown: true,
+      }).status,
+      "ineligible",
+    );
+    assert.equal(
+      assessQldBarcodeEligibility({
+        barcode: "9300633200072",
+        name: "Sparkling Apple Juice 1.25L",
+        brand: "Appletiser",
+        size_ml: 1250,
+        material: "glass",
+        weight_g: 300,
+        refund_cents: 8,
+        source: "openfoodfacts",
+        confidence: "high",
+        sizeKnown: true,
+      }).status,
+      "ineligible",
+    );
+    assert.equal(
+      assessQldBarcodeEligibility({
         barcode: "9300633200041",
         name: "Cordial Concentrate 2L",
         brand: "Cottee's",
