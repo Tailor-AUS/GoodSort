@@ -283,11 +283,14 @@ function parseSizeOrNull(qty: string): number | null {
 }
 
 const QLD_EXCLUDED_PRODUCT_REGEX =
-  /\b(?:cask|bladder|goon|cordial|concentrate|syrup|vinegar|cooking\s+oil|olive\s+oil|canola\s+oil|sunflower\s+oil|vegetable\s+oil|sesame\s+oil|sauce|dressing|marinade|glaze|health\s+tonic|medicine|rose\s*water|rosewater|methylated|turpentine|detergent|shampoo|soap|bleach)\b/i;
+  /\b(?:cask|bladder|goon|cordial|syrup|vinegar|cooking\s+oil|olive\s+oil|canola\s+oil|sunflower\s+oil|vegetable\s+oil|sesame\s+oil|sauce|dressing|marinade|glaze|health\s+tonic|medicine|rose\s*water|rosewater|methylated|turpentine|detergent|shampoo|soap|bleach)\b|(?<!from\s)\bconcentrate\b/i;
 const MILK_PRODUCT_REGEX = /\b(?:milk|dairy)\b/i;
 const FLAVOURED_MILK_REGEX =
   /\b(?:chocolate|choc|strawberry|iced\s*coffee|coffee|vanilla|banana|mocha|caramel|honeycomb|malt|flavoured|flavored|baileys|liqueur)\b/i;
-const PURE_JUICE_REGEX = /\b(?:juice|nectar)\b/i;
+const JUICE_PRODUCT_REGEX = /\b(?:juice|nectar)\b/i;
+const JUICE_DRINK_REGEX = /\b(?:juice\s+drink|fruit\s+drink|nectar\s+drink|sparkling|soda|punch|iced\s+tea)\b/i;
+const EXPLICIT_PURE_JUICE_REGEX =
+  /\b(?:100%\s*(?:pure\s+)?(?:fruit|vegetable|orange|apple|pineapple|grape|cranberry|tomato|mango|tropical)?\s*juice|pure\s+(?:fruit|vegetable|orange|apple|pineapple|grape|cranberry|tomato|mango|tropical)?\s*juice|freshly\s+squeezed\s+juice)\b/i;
 
 /**
  * Assess QLD Containers for Change eligibility for a barcode lookup before
@@ -305,7 +308,9 @@ export function assessQldBarcodeEligibility(container: Container): QldBarcodeEli
   }
 
   const descriptor = `${container.name} ${container.brand} ${container.categories ?? ""}`;
-  if (QLD_EXCLUDED_PRODUCT_REGEX.test(descriptor)) {
+  // Strip "from concentrate" so eligible <1L juices reconstituted from concentrate aren't blocked.
+  const exclusionDescriptor = descriptor.replace(/\b(?:reconstituted\s+)?from\s+concentrate\b/gi, "");
+  if (QLD_EXCLUDED_PRODUCT_REGEX.test(exclusionDescriptor)) {
     return {
       status: "ineligible",
       reason: "Excluded under QLD Containers for Change (cask wine, cordials, oils, sauces, and non-beverage products don't qualify).",
@@ -335,10 +340,16 @@ export function assessQldBarcodeEligibility(container: Container): QldBarcodeEli
     }
   }
 
-  if (PURE_JUICE_REGEX.test(descriptor) && sizeKnown && container.size_ml >= 1000) {
+  if (JUICE_PRODUCT_REGEX.test(descriptor) && sizeKnown && container.size_ml >= 1000 && !JUICE_DRINK_REGEX.test(descriptor)) {
+    if (EXPLICIT_PURE_JUICE_REGEX.test(descriptor)) {
+      return {
+        status: "ineligible",
+        reason: "Pure fruit & vegetable juice containers 1L or larger aren't eligible in QLD.",
+      };
+    }
     return {
-      status: "ineligible",
-      reason: "Pure fruit & vegetable juice containers 1L or larger aren't eligible in QLD.",
+      status: "unverified",
+      reason: "In QLD, 1L+ fruit drinks (<90% juice) are eligible while 100% pure juice is excluded — check for the 10¢ mark or snap a Photo AI scan.",
     };
   }
 

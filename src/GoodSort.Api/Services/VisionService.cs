@@ -192,11 +192,19 @@ public class VisionService
     // deterministically while keeping casks, miniatures (<150mL), >3L containers,
     // cooking vinegars/sauces, and drinking glassware ineligible.
     private static readonly Regex QldWineSpiritRegex = new(
-        @"\b(?:wine|shiraz|cabernet|merlot|pinot|chardonnay|sauvignon|riesling|semillon|prosecco|champagne|sparkling\s+(?:wine|shiraz|ros[eé]|brut|cuv[eé]e|pinot|chardonnay|moscato|prosecco|vintage)|rosé|rose\s+(?:wine|sparkling|brut|cuv[eé]e|blend|pinot|grenache|shiraz|syrah|vintage)|(?:wine|sparkling|brut|cuv[eé]e|pinot|grenache|shiraz|syrah|dry|french|provence)\s+rose|moscato|grenache|tempranillo|malbec|sangiovese|verdelho|viognier|cava|vermouth|fortified\s+wine|tawny|muscat|whisky|whiskey|bourbon|scotch|vodka|gin|rum|tequila|mezcal|brandy|cognac|liqueur|spirits?|aperol|campari|baileys|kahlua|cointreau|sake|soju)\b",
+        @"\b(?:wine|shiraz|cabernet|merlot|pinot|chardonnay|sauvignon|riesling|semillon|prosecco|champagne|sparkling\s+(?:wine|shiraz|ros[eé]|brut|cuv[eé]e|pinot|chardonnay|moscato|prosecco|vintage)|ros[eé]|moscato|grenache|tempranillo|malbec|sangiovese|verdelho|viognier|cava|vermouth|fortified\s+wine|tawny|muscat|whisky|whiskey|bourbon|scotch|vodka|gin|rum|tequila|mezcal|brandy|cognac|liqueur|spirits?|aperol|campari|baileys|kahlua|cointreau|sake|soju)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex UnambiguousWineSpiritRegex = new(
+        @"\b(?:wine|shiraz|cabernet|merlot|pinot|chardonnay|sauvignon|riesling|semillon|prosecco|champagne|sparkling\s+(?:wine|shiraz|ros[eé]|brut|cuv[eé]e|pinot|chardonnay|moscato|prosecco|vintage)|rosé|moscato|grenache|tempranillo|malbec|sangiovese|verdelho|viognier|cava|vermouth|fortified\s+wine|tawny|muscat|whisky|whiskey|bourbon|scotch|vodka|gin|rum|tequila|mezcal|brandy|cognac|liqueur|spirits?|aperol|campari|baileys|kahlua|cointreau|sake|soju)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex NonWineRoseContextRegex = new(
+        @"\b(?:water|tea|lemonade|soda|drink|juice|milk|nectar|tonic|botanical|floral|petal|facial|skin|mist|toner|serum|lotion|cleanser|hydrosol|hydrolat)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex NonEligibleWineSpiritContextRegex = new(
-        @"\b(?:cask|bladder|goon|sachet|pouch|box|bag|vinegar|cooking|sauce|oil|syrup|cordial|essence|extract|glaze|marinade|jam|jelly|glassware|tumbler|goblet|flute|decanter|carafe|rose\s*water|rosewater|rose\s*hip|rosehip|flower\s+water|methylated|mineral\s+spirits?|white\s+spirits?|turpentine|solvent|paint|thinner|cleaner|detergent|perfume|cologne|medicine|health\s+tonic|plain\s+milk|full\s+cream\s+milk|skim\s+milk|oat\s+milk|soy\s+milk|almond\s+milk|fruit\s+juice|apple\s+juice|orange\s+juice|grape\s+juice|100%\s+juice)\b",
+        @"\b(?:cask|bladder|goon|sachet|pouch|box|bag|vinegar|cooking|sauce|oil|syrup|cordial|essence|extract|glaze|marinade|jam|jelly|glassware|tumbler|goblet|flute|decanter|carafe|rose\s*water|rosewater|rose\s*hip|rosehip|flower\s+water|micellar\s+water|methylated|mineral\s+spirits?|white\s+spirits?|turpentine|solvent|paint|thinner|cleaner|detergent|perfume|cologne|medicine|health\s+tonic|toner|serum|lotion|cleanser|plain\s+milk|full\s+cream\s+milk|skim\s+milk|oat\s+milk|soy\s+milk|almond\s+milk|fruit\s+juice|apple\s+juice|orange\s+juice|grape\s+juice|100%\s+juice)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex DrinkingGlassRegex = new(
@@ -253,6 +261,10 @@ public class VisionService
         }
         if (!QldWineSpiritRegex.IsMatch(name)) return false;
         if (NonEligibleWineSpiritContextRegex.IsMatch(name)) return false;
+        // ASCII "Rose" is common on Australian rosé labels (e.g. "Rose 750ml", "Jacob's Creek Rose 750ml"),
+        // so promote it unless paired with non-wine rose words (water, tea, lemonade, toner, petal, etc.).
+        if (!UnambiguousWineSpiritRegex.IsMatch(name) && NonWineRoseContextRegex.IsMatch(name))
+            return false;
         if (DrinkingGlassRegex.IsMatch(name) && !name.Contains("bottle", StringComparison.OrdinalIgnoreCase))
             return false;
 

@@ -78,6 +78,67 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
       }).status,
       "unverified",
     );
+    // "from concentrate" <1L juice and 1L+ fruit juice drinks stay eligible; 100% pure 1L+ juice stays ineligible
+    assert.equal(
+      assessQldBarcodeEligibility({
+        barcode: "9300633200010",
+        name: "Apple Juice from concentrate 250ml",
+        brand: "Golden Circle",
+        size_ml: 250,
+        material: "liquid_paperboard",
+        weight_g: 10,
+        refund_cents: 8,
+        source: "openfoodfacts",
+        confidence: "high",
+        sizeKnown: true,
+      }).status,
+      "eligible",
+    );
+    assert.equal(
+      assessQldBarcodeEligibility({
+        barcode: "9300633200027",
+        name: "Tropical Fruit Juice Drink 2L",
+        brand: "Golden Circle",
+        size_ml: 2000,
+        material: "pet",
+        weight_g: 42,
+        refund_cents: 8,
+        source: "openfoodfacts",
+        confidence: "high",
+        sizeKnown: true,
+      }).status,
+      "eligible",
+    );
+    assert.equal(
+      assessQldBarcodeEligibility({
+        barcode: "9300633200034",
+        name: "100% Pure Orange Juice 2L",
+        brand: "Daily Juice",
+        size_ml: 2000,
+        material: "pet",
+        weight_g: 42,
+        refund_cents: 8,
+        source: "openfoodfacts",
+        confidence: "high",
+        sizeKnown: true,
+      }).status,
+      "ineligible",
+    );
+    assert.equal(
+      assessQldBarcodeEligibility({
+        barcode: "9300633200041",
+        name: "Cordial Concentrate 2L",
+        brand: "Cottee's",
+        size_ml: 2000,
+        material: "pet",
+        weight_g: 42,
+        refund_cents: 8,
+        source: "openfoodfacts",
+        confidence: "high",
+        sizeKnown: true,
+      }).status,
+      "ineligible",
+    );
   });
 
   it("deduplicates identical Photon dropdown rows and ranks singularized street stems above unrelated streets", async () => {
