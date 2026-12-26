@@ -85,6 +85,11 @@ export default function RunnerSignupPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    const needsMotorDetails = vehicleType === "car" || vehicleType === "ute";
+    if (needsMotorDetails && (!vehicleMake.trim() || !vehicleRego.trim())) {
+      setError("Enter your vehicle make/model and registration so ops can verify your pickup vehicle.");
+      return;
+    }
     if (!hasValidToken()) {
       setStep("auth");
       return;
@@ -185,7 +190,7 @@ export default function RunnerSignupPage() {
               <button
                 type="submit"
                 disabled={loading || !email.includes("@")}
-                className="w-full bg-gradient-to-b from-emerald-500 to-emerald-600 text-white font-extrabold py-3.5 rounded-xl text-[15px] shadow-lg shadow-emerald-950/30 disabled:opacity-50 min-h-[48px]"
+                className="w-full bg-gradient-to-b from-emerald-500 to-emerald-600 disabled:from-slate-800/80 disabled:to-slate-900/80 disabled:text-white/75 text-white font-extrabold py-3.5 rounded-xl text-[15px] shadow-lg shadow-emerald-950/30 min-h-[48px]"
               >
                 {loading ? "Sending code..." : "Send verification code"}
               </button>
@@ -281,7 +286,9 @@ export default function RunnerSignupPage() {
           >
             <ArrowLeft className="w-4 h-4" /> Back
           </Link>
-          <Logo size="sm" dark />
+          <Link href="/" aria-label="The Good Sort home">
+            <Logo size="sm" dark />
+          </Link>
         </div>
 
         <div className="rounded-[28px] liquid-glass p-6">
@@ -289,12 +296,22 @@ export default function RunnerSignupPage() {
             <Car className="w-7 h-7 text-emerald-100" />
           </div>
           <h1 className="text-2xl font-display font-extrabold text-white glass-text-shadow mb-1">Become a Runner</h1>
-          <p className="text-[13px] text-white/80 leading-relaxed mb-6">Collect sorted bags from the kerb on suburb volume runs. Deliver to a refund point or depot we nominate. Paid on the runner count — separate from the household 8¢ sorting credit.</p>
+          <p className="text-[13px] text-white/85 leading-relaxed mb-6">
+            Collect pre-sorted bags from the kerb on 1,000-container suburb runs and drop them at a depot we nominate. Target runner payout is <strong>~3¢/container ($30 per 1,000-can run)</strong> — separate from the household 8¢ sorting credit.
+          </p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label htmlFor="runner-vehicle-type" className="block text-[13px] font-semibold text-white/90 mb-1.5">Vehicle type</label>
-              <select id="runner-vehicle-type" value={vehicleType} onChange={e => setVehicleType(e.target.value)}
+              <select id="runner-vehicle-type" value={vehicleType} onChange={e => {
+                const next = e.target.value;
+                setVehicleType(next);
+                setError("");
+                if (next === "bike" || next === "walk") {
+                  setVehicleMake("");
+                  setVehicleRego("");
+                }
+              }}
                 className="w-full bg-white/95 border border-white/70 rounded-xl px-4 py-3 text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-400/50 focus:border-emerald-400">
                 <option value="car">Car</option>
                 <option value="ute">Ute / Van</option>
@@ -302,16 +319,20 @@ export default function RunnerSignupPage() {
                 <option value="walk">On foot</option>
               </select>
             </div>
-            <div>
-              <label htmlFor="runner-vehicle-make" className="block text-[13px] font-semibold text-white/90 mb-1.5">Make / model</label>
-              <input id="runner-vehicle-make" type="text" value={vehicleMake} onChange={e => setVehicleMake(e.target.value)} placeholder="e.g. Toyota Corolla"
-                className="w-full bg-white/95 border border-white/70 rounded-xl px-4 py-3 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/50 focus:border-emerald-400" />
-            </div>
-            <div>
-              <label htmlFor="runner-vehicle-rego" className="block text-[13px] font-semibold text-white/90 mb-1.5">Registration</label>
-              <input id="runner-vehicle-rego" type="text" value={vehicleRego} onChange={e => setVehicleRego(e.target.value.toUpperCase())} placeholder="e.g. 123ABC"
-                className="w-full bg-white/95 border border-white/70 rounded-xl px-4 py-3 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/50 focus:border-emerald-400" />
-            </div>
+            {(vehicleType === "car" || vehicleType === "ute") && (
+              <>
+                <div>
+                  <label htmlFor="runner-vehicle-make" className="block text-[13px] font-semibold text-white/90 mb-1.5">Make / model *</label>
+                  <input id="runner-vehicle-make" type="text" value={vehicleMake} onChange={e => setVehicleMake(e.target.value)} placeholder="e.g. Toyota Corolla"
+                    className="w-full bg-white/95 border border-white/70 rounded-xl px-4 py-3 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/50 focus:border-emerald-400" />
+                </div>
+                <div>
+                  <label htmlFor="runner-vehicle-rego" className="block text-[13px] font-semibold text-white/90 mb-1.5">Registration *</label>
+                  <input id="runner-vehicle-rego" type="text" value={vehicleRego} onChange={e => setVehicleRego(e.target.value.toUpperCase())} placeholder="e.g. 123ABC"
+                    className="w-full bg-white/95 border border-white/70 rounded-xl px-4 py-3 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/50 focus:border-emerald-400" />
+                </div>
+              </>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label htmlFor="runner-capacity-bags" className="block text-[13px] font-semibold text-white/90 mb-1.5">Bag capacity</label>

@@ -12,6 +12,7 @@ import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
 
 export default function InvitePage() {
   const router = useRouter();
+  const [signedOutPreview, setSignedOutPreview] = useState(false);
   const [suburb, setSuburb] = useState<string | null>(null);
   const [binDay, setBinDay] = useState<number | null>(null);
   const [growth, setGrowth] = useState<GrowthSuburb | null>(null);
@@ -47,7 +48,11 @@ export default function InvitePage() {
         }
       }
       if (!hhId) {
-        router.replace(hasValidToken() ? "/onboard" : "/login");
+        if (hasValidToken()) {
+          router.replace("/onboard");
+          return;
+        }
+        setSignedOutPreview(true);
         return;
       }
       try {
@@ -88,6 +93,51 @@ export default function InvitePage() {
     needed,
     live: dayLive,
   });
+
+  if (signedOutPreview) {
+    return (
+      <div className="relative min-h-dvh overflow-x-clip flex flex-col items-center justify-center px-5 py-8 text-white">
+        <GlassBackdrop />
+        <div className="relative z-10 w-full max-w-sm">
+          <div className="flex items-center justify-between mb-5">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 min-h-[44px] rounded-full liquid-glass-pill px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-white/25"
+            >
+              <ArrowLeft className="w-4 h-4" /> Home
+            </Link>
+            <Link href="/" aria-label="The Good Sort home">
+              <Logo size="sm" dark />
+            </Link>
+          </div>
+
+          <div className="rounded-[28px] liquid-glass p-6 text-center">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-400/25 border border-emerald-200/50 flex items-center justify-center mx-auto mb-4 shadow-inner">
+              <Users className="w-7 h-7 text-emerald-100" />
+            </div>
+            <h1 className="text-2xl font-display font-extrabold text-white glass-text-shadow mb-2">
+              Invite neighbours, unlock your suburb
+            </h1>
+            <p className="text-[14px] text-white/90 leading-relaxed mb-5">
+              1,000 scanned containers across your Brisbane suburb unlocks a local kerbside pickup run. Share your personal link to earn <strong>+100 Good Sort Points</strong> when a neighbour joins plus <strong>+1 point</strong> on every container they sort.
+            </p>
+            <Link
+              href="/login?next=/invite"
+              className="w-full min-h-[48px] rounded-xl bg-gradient-to-b from-emerald-500 to-emerald-600 text-white font-extrabold text-[15px] shadow-lg shadow-emerald-950/30 flex items-center justify-center mb-3"
+            >
+              Sign in for your personal link
+            </Link>
+            <Link
+              href="/flyer"
+              className="flex items-center justify-center min-h-[44px] rounded-full liquid-glass-pill px-4 py-2 text-[13px] font-semibold text-white hover:bg-white/25"
+            >
+              Print Home Sorting Guide &amp; Street Flyer →
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="relative min-h-dvh overflow-x-clip flex flex-col items-center justify-center px-5 py-8 text-white">

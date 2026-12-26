@@ -153,8 +153,8 @@ export default function SortedBagsPage() {
               <h1 className="font-display font-extrabold text-base text-white leading-tight truncate glass-text-shadow">
                 Home Bag Tags
               </h1>
-              <p className="text-xs text-white/80 leading-snug line-clamp-1">
-                Tag full bags so your scanned cans clear on kerb pickup
+              <p className="text-xs text-white/85 leading-snug line-clamp-1">
+                Tag full home bags for kerb pickup
               </p>
             </div>
           </div>
@@ -237,7 +237,7 @@ export default function SortedBagsPage() {
             </h2>
             <Link
               href="/scan"
-              className="inline-flex items-center min-h-[40px] px-2 -mr-2 text-xs font-bold text-emerald-300 hover:text-emerald-200 whitespace-nowrap shrink-0"
+              className="inline-flex items-center min-h-[40px] rounded-full bg-white/95 hover:bg-white px-3.5 py-1.5 text-xs font-extrabold text-slate-950 shadow-sm whitespace-nowrap shrink-0"
             >
               + Scan a container
             </Link>

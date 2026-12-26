@@ -140,16 +140,16 @@ export default function FlyerPage() {
           <p className="text-sm md:text-base font-bold text-slate-900 mb-4">
             This house gets paid to sort cans &amp; bottles at home with The Good Sort. Join our street&apos;s 1,000-container pickup run — and earn bonus Good Sort Points when neighbours join:
           </p>
-          <div className="rounded-2xl bg-slate-950 text-white px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
+          <div className="rounded-2xl bg-slate-950 text-white px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 overflow-hidden">
+            <div className="min-w-0 flex-1">
               <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
                 Open on your phone camera or browser
               </p>
-              <p className="text-xl sm:text-2xl font-display font-extrabold tracking-tight text-white">
+              <p className="text-[15px] sm:text-xl font-display font-extrabold tracking-tight text-white break-all sm:break-words mt-0.5">
                 {displayPath}
               </p>
             </div>
-            <div className="rounded-xl bg-emerald-500 text-slate-950 font-extrabold px-3.5 py-2 text-xs uppercase tracking-wider shrink-0">
+            <div className="rounded-xl bg-emerald-500 text-slate-950 font-extrabold px-3.5 py-2 text-xs uppercase tracking-wider shrink-0 self-start sm:self-center">
               Earn 8¢ / Can
             </div>
           </div>
@@ -195,30 +195,33 @@ export default function FlyerPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl bg-slate-900 text-white p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="rounded-2xl bg-slate-900 text-white p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 overflow-hidden">
             <div className="min-w-0 flex-1">
               <p className="text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1">
                 Scan QR code or open in Safari / Chrome · takes 15 seconds
               </p>
-              <p className="text-xl sm:text-2xl font-display font-extrabold tracking-tight break-words">
+              <p className="text-[15px] sm:text-lg font-display font-extrabold tracking-tight break-all sm:break-normal">
                 {displayPath}
               </p>
-              <p className="text-xs text-slate-300 mt-1">
-                No app store download. Point at any eligible 150mL–3L drink container and add your street.
+              <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                No app download. Scan any eligible 150mL–3L drink can, plastic bottle, popper, or QLD wine &amp; spirit glass bottle.
               </p>
+              <Link
+                href={matchedSuburb ? `/brisbane/${matchedSuburb.slug}` : "/scan"}
+                className="inline-flex items-center justify-center mt-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold px-4 py-2 text-xs sm:text-sm transition-colors"
+              >
+                Start Your Street Network
+              </Link>
             </div>
-            <div className="flex items-center gap-3 shrink-0">
-              {qrDataUrl && (
+            {qrDataUrl && (
+              <div className="shrink-0 self-center sm:self-auto">
                 <img
                   src={qrDataUrl}
                   alt={`QR code for ${displayPath}`}
-                  className="w-20 h-20 rounded-xl bg-white p-1 shrink-0"
+                  className="w-24 h-24 rounded-xl bg-white p-1.5"
                 />
-              )}
-              <div className="rounded-xl bg-emerald-500 text-slate-950 font-extrabold px-4 py-2.5 text-sm shrink-0">
-                Start Your Street Network
               </div>
-            </div>
+            )}
           </div>
 
           <p className="text-[11px] text-slate-500 mt-6 leading-normal">

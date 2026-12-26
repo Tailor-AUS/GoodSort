@@ -433,7 +433,14 @@ export function PostScanSetup({
     }
 
     const wantAddress = editingAddress && !isPublicBinScan;
-    const wantPayout = editingPayout;
+    const hasEnteredPayout =
+      payoutMethod === "payid"
+        ? Boolean(payIdValue.trim())
+        : Boolean(bsb.trim() || accountNumber.trim());
+    // Payout is optional during initial home-address setup so new members aren't blocked
+    // on scan #1 before they reach the $20 cashout threshold (always validated if entered,
+    // or if they already have an address and are explicitly saving payout details).
+    const wantPayout = editingPayout && (hasEnteredPayout || !wantAddress);
     const trimmedName = name.trim() || accountName.trim();
 
     if (wantAddress) {
@@ -702,7 +709,7 @@ export function PostScanSetup({
                         if (!accountNameTouched) setAccountName(v);
                       }}
                       placeholder="e.g. Alex Taylor"
-                      className="w-full border border-slate-200 bg-white rounded-xl px-3.5 py-3 text-[15px] text-slate-900 placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-green-500/30 focus:border-green-500"
+                      className="w-full border border-slate-200 bg-white rounded-xl px-3.5 py-3 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-green-500/30 focus:border-green-500"
                     />
                   </div>
 
@@ -726,7 +733,7 @@ export function PostScanSetup({
                         lookupBinDay(sel.lat, sel.lng, sel.address);
                       }}
                       placeholder="Start typing your street address…"
-                      className="w-full border border-slate-200 bg-white rounded-xl px-3.5 py-3 text-[15px] text-slate-900 placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-green-500/30 focus:border-green-500"
+                      className="w-full border border-slate-200 bg-white rounded-xl px-3.5 py-3 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-green-500/30 focus:border-green-500"
                     />
                     {lat != null && lng != null && (
                       <p className="text-[11px] text-green-700 font-medium mt-1">
@@ -780,7 +787,9 @@ export function PostScanSetup({
                       How we pay you
                     </p>
                   </div>
-                  <span className="text-[11px] font-semibold text-slate-400">From $20 cleared</span>
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    {!isPublicBinScan && editingAddress ? "Optional now · from $20" : "From $20 cleared"}
+                  </span>
                 </div>
 
                 <PayoutFields

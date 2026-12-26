@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Building2, Mail, Recycle, Check, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Building2, Mail, Recycle, Check, ShieldCheck, ChevronDown, ChevronUp } from "lucide-react";
 import { apiUrl, authHeaders, hasValidToken, clearAuth, persistWaitlistFromUrl, readDayHint, readPlaceHint, readReferrerId, readStoredProfile, readStoredProfileId, writePlaceHint } from "@/lib/config";
 import { track } from "@/lib/analytics";
 import { canonicalSuburb, inviteMessage, streetInviteUrl, residentialNeedsStreet } from "@/lib/brisbane";
@@ -51,6 +52,7 @@ export default function OnboardPage() {
   const [accountNumber, setAccountNumber] = useState("");
   const [accountName, setAccountName] = useState("");
   const [accountNameTouched, setAccountNameTouched] = useState(false);
+  const [showPayoutSection, setShowPayoutSection] = useState(false);
   const [authEmail, setAuthEmail] = useState("");
   const [otp, setOtp] = useState("");
   const [devCode, setDevCode] = useState("");
@@ -130,6 +132,7 @@ export default function OnboardPage() {
               applyExistingHousehold(pay.householdId);
             }
             if (!pay.hasPayoutDetails) return;
+            setShowPayoutSection(true);
             if (pay.preferredPayoutMethod === "aba") setPayoutMethod("aba");
             if (pay.payIdType) setPayIdType(pay.payIdType as PayIdTypeChoice);
             if (pay.payIdValue) setPayIdValue(pay.payIdValue);
@@ -582,24 +585,27 @@ export default function OnboardPage() {
     );
   }
 
-  if (step === "place") return (
+  if (step === "place") {
+    const activeSuburb = pickedSuburb ?? suburbHint;
+    const isPlaceDisabled = loading || !address.trim() || !accessConsent || (type === "unit_complex" ? !buildingName.trim() : !name.trim());
+    return (
     <Shell
       icon={type === "unit_complex" ? Building2 : Recycle}
       title={type === "unit_complex" ? "Your building" : resuming ? "Finish your street" : "Your street"}
       sub={type === "unit_complex"
-        ? "High-rise common-area pickups are phase 2. If you put bags on the street, join as a house so your scans count toward suburb volume."
+        ? "Whole-building bin-room pickups are phase 2. To earn 8¢/can yourself today (or join your building's anonymous syndicate), register as a residential address instead."
         : resuming
           // Landing here with a household already means something is missing.
           // Saying so beats a blank form that looks like starting over.
           ? "You are already signed up — we just need your suburb before your scans count toward a run."
-          : suburbHint
-            ? `Start scanning in ${suburbHint}. Address & payout, done — then scan for 8¢.`
-            : "Address & payout, then scan. Earn 8¢ each. Suburb volume unlocks a driver trip."}
+          : activeSuburb
+            ? `Start scanning in ${activeSuburb}. Add your address now — payout details can wait until $20 cleared.`
+            : "Add your Brisbane address, then scan for 8¢. Payout details are optional until $20 cleared."}
     >
       <div className="space-y-3 mb-4">
         {type === "residential" && (
           <div>
-            <label htmlFor={`${onboardFieldId}-name`} className="block text-[13px] font-semibold text-white/90 mb-1.5">Your name</label>
+            <label htmlFor={`${onboardFieldId}-name`} className="block text-[13px] font-semibold text-white/90 mb-1.5">Your name *</label>
             <input id={`${onboardFieldId}-name`} type="text" value={name} onChange={e => {
               const v = e.target.value;
               setName(v);
@@ -610,13 +616,13 @@ export default function OnboardPage() {
         )}
         {type === "unit_complex" && (
           <div>
-            <label htmlFor={`${onboardFieldId}-building`} className="block text-[13px] font-semibold text-white/90 mb-1.5">Building name</label>
+            <label htmlFor={`${onboardFieldId}-building`} className="block text-[13px] font-semibold text-white/90 mb-1.5">Building name *</label>
             <input id={`${onboardFieldId}-building`} type="text" value={buildingName} onChange={e => setBuildingName(e.target.value)} placeholder="e.g. Kurilpa Apartments"
               className="w-full bg-white/95 border border-white/70 rounded-xl px-4 py-3.5 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/50 focus:border-emerald-400" />
           </div>
         )}
         <div>
-          <label htmlFor={`${onboardFieldId}-address`} className="block text-[13px] font-semibold text-white/90 mb-1.5">Address</label>
+          <label htmlFor={`${onboardFieldId}-address`} className="block text-[13px] font-semibold text-white/90 mb-1.5">Address *</label>
           <div className="text-slate-900">
             <AddressAutocomplete
               id={`${onboardFieldId}-address`}
@@ -630,11 +636,13 @@ export default function OnboardPage() {
                 setPickedSuburb(sel.suburb ?? null);
                 lookupBinDay(sel.lat, sel.lng, sel.address);
               }}
-              placeholder={suburbHint ? `Start typing your ${suburbHint} address…` : "Start typing your address…"}
+              placeholder={activeSuburb ? `Start typing your ${activeSuburb} address…` : "Start typing your Brisbane address…"}
             />
           </div>
           {lat != null && lng != null && (
-            <p className="text-[11px] text-emerald-100 mt-1.5">Address confirmed. Change it if this is the wrong house.</p>
+            <p className="text-[11px] text-emerald-100 mt-1.5">
+              ✓ Address confirmed{pickedSuburb ? ` · ${pickedSuburb}` : ""}. Change it if this is the wrong place.
+            </p>
           )}
           {looksLikeMultiUnitOrCommercialAddress(address).detected && (
             <div className="mt-2 rounded-xl bg-white/92 border border-emerald-200 px-3 py-2 text-[11px] text-emerald-900">
@@ -644,7 +652,7 @@ export default function OnboardPage() {
                   : "Multi-unit building detected"}
                 :
               </strong>{" "}
-              after setup you can request to join your building&apos;s anonymous collection syndicate (your name &amp; unit stay private).
+              after setup you can join your building&apos;s anonymous collection syndicate so residents keep their own 8¢/can (your name &amp; unit stay private).
             </div>
           )}
         </div>
@@ -652,36 +660,52 @@ export default function OnboardPage() {
 
       {type === "residential" && (
         <>
-          <div className="p-3.5 bg-white/92 border border-white/75 rounded-2xl mb-3 text-slate-900">
-            <div className="flex items-center justify-between mb-2">
-              <p className="text-[13px] font-display font-extrabold text-slate-900">How should we pay you?</p>
-              <span className="text-[11px] font-medium text-slate-500">From $20 cleared</span>
-            </div>
-            <PayoutFields
-              method={payoutMethod}
-              onMethodChange={setPayoutMethod}
-              payIdType={payIdType}
-              onPayIdTypeChange={setPayIdType}
-              payIdValue={payIdValue}
-              onPayIdValueChange={setPayIdValue}
-              bsb={bsb}
-              onBsbChange={setBsb}
-              accountNumber={accountNumber}
-              onAccountNumberChange={setAccountNumber}
-              accountName={accountName}
-              onAccountNameChange={(v) => {
-                setAccountName(v);
-                setAccountNameTouched(true);
-              }}
-              defaultEmail={defaultEmail}
-            />
+          <div className="bg-white/92 border border-white/75 rounded-2xl mb-3 text-slate-900 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowPayoutSection((v) => !v)}
+              aria-expanded={showPayoutSection}
+              className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left min-h-[44px]"
+            >
+              <div>
+                <p className="text-[13px] font-display font-extrabold text-slate-900">Add PayID or bank details now</p>
+                <p className="text-[11px] text-slate-500">Optional — you can add this later before $20 cleared</p>
+              </div>
+              {showPayoutSection ? (
+                <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+              )}
+            </button>
+            {showPayoutSection && (
+              <div className="px-3.5 pb-3.5 pt-1 border-t border-slate-200/70">
+                <PayoutFields
+                  method={payoutMethod}
+                  onMethodChange={setPayoutMethod}
+                  payIdType={payIdType}
+                  onPayIdTypeChange={setPayIdType}
+                  payIdValue={payIdValue}
+                  onPayIdValueChange={setPayIdValue}
+                  bsb={bsb}
+                  onBsbChange={setBsb}
+                  accountNumber={accountNumber}
+                  onAccountNumberChange={setAccountNumber}
+                  accountName={accountName}
+                  onAccountNameChange={(v) => {
+                    setAccountName(v);
+                    setAccountNameTouched(true);
+                  }}
+                  defaultEmail={defaultEmail}
+                />
+              </div>
+            )}
           </div>
           <label className="flex items-start gap-3 p-3.5 bg-white/92 border border-white/75 rounded-2xl mb-4 cursor-pointer text-slate-900">
             <input type="checkbox" checked={accessConsent} onChange={e => setAccessConsent(e.target.checked)} className="w-4 h-4 accent-green-600 mt-0.5" />
             <div className="flex-1">
-              <p className="text-[13px] font-semibold text-slate-900">Start scanning today. Tell me when to bag out.</p>
+              <p className="text-[13px] font-semibold text-slate-900">Start scanning today. Tell me when to bag out. *</p>
               <p className="text-[11px] text-slate-600">
-                I will scan and sort eligible containers at home. Contact me when suburb volume unlocks a pickup. When you collect, I authorise The Good Sort to take my bagged containers from the kerb. See our <a href="/terms" target="_blank" className="underline text-green-700">Terms</a> and <a href="/privacy" target="_blank" className="underline text-green-700">Privacy Policy</a>.
+                I will scan and sort eligible containers at home. Contact me when suburb volume unlocks a pickup. When you collect, I authorise The Good Sort to take my bagged containers from the kerb. See our <a href="/terms" target="_blank" rel="noopener noreferrer" className="underline text-green-700">Terms</a> and <a href="/privacy" target="_blank" rel="noopener noreferrer" className="underline text-green-700">Privacy Policy</a>.
               </p>
             </div>
           </label>
@@ -692,9 +716,9 @@ export default function OnboardPage() {
         <label className="flex items-start gap-3 p-3.5 bg-white/92 border border-white/75 rounded-2xl mb-4 cursor-pointer text-slate-900">
           <input type="checkbox" checked={accessConsent} onChange={e => setAccessConsent(e.target.checked)} className="w-4 h-4 accent-green-600 mt-0.5" />
           <div className="flex-1">
-            <p className="text-[13px] font-semibold text-slate-900">Put this building on the waitlist</p>
+            <p className="text-[13px] font-semibold text-slate-900">Put this building on the common-area waitlist *</p>
             <p className="text-[11px] text-slate-600">
-              Contact me about common-area pickups. I can invite houses on my street to scan — their volume unlocks a run first. See our <a href="/terms" target="_blank" className="underline text-green-700">Terms</a> and <a href="/privacy" target="_blank" className="underline text-green-700">Privacy Policy</a>.
+              We&apos;ll ask for your email on the next step so we can contact you about common-area pickups. See our <a href="/terms" target="_blank" rel="noopener noreferrer" className="underline text-green-700">Terms</a> and <a href="/privacy" target="_blank" rel="noopener noreferrer" className="underline text-green-700">Privacy Policy</a>.
             </p>
           </div>
         </label>
@@ -703,9 +727,14 @@ export default function OnboardPage() {
       {error && <p className="rounded-xl bg-red-500/20 border border-red-200/40 px-3 py-2 text-red-100 text-[13px] mb-3">{error}</p>}
       <Continue
         onClick={continueFromPlace}
-        disabled={loading || !address.trim() || !accessConsent || (type === "unit_complex" ? !buildingName.trim() : !name.trim())}
-        label={loading ? "Saving..." : "Start scanning"}
+        disabled={isPlaceDisabled}
+        label={loading ? "Saving..." : type === "unit_complex" ? "Join building waitlist" : "Start scanning"}
       />
+      {isPlaceDisabled && !loading && (
+        <p className="text-[11px] text-white/75 text-center mt-1.5">
+          Fill in the required (*) fields and tick the box above to continue.
+        </p>
+      )}
       <button
         type="button"
         onClick={() => {
@@ -714,10 +743,11 @@ export default function OnboardPage() {
         }}
         className="w-full min-h-[44px] text-center text-[13px] text-white/85 hover:text-white font-medium py-2.5 mt-1"
       >
-        {type === "residential" ? "I live in a unit / apartment" : "I live in a house"}
+        {type === "residential" ? "Want whole-building bin-room pickup? Join building waitlist" : "Back to house / individual unit signup"}
       </button>
     </Shell>
-  );
+    );
+  }
 
   if (step === "unit_waitlist") {
     const place = suburbHint ?? pickedSuburb;
@@ -742,8 +772,16 @@ function Shell({ icon: Icon, title, sub, children }: { icon: React.ElementType; 
     <div className="relative min-h-dvh overflow-x-clip flex flex-col items-center justify-center px-5 py-8 text-white">
       <GlassBackdrop />
       <div className="relative z-10 w-full max-w-sm">
-        <div className="flex justify-center mb-4">
-          <Logo size="md" dark />
+        <div className="flex items-center justify-between mb-4">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 min-h-[40px] rounded-full liquid-glass-pill px-3.5 py-1.5 text-[13px] font-semibold text-white hover:bg-white/25"
+          >
+            <ArrowLeft className="w-4 h-4" /> Home
+          </Link>
+          <Link href="/" aria-label="The Good Sort home">
+            <Logo size="sm" dark />
+          </Link>
         </div>
         <div className="rounded-[28px] liquid-glass p-6">
           <div className="text-center mb-6">

@@ -53,6 +53,7 @@ export function toBagMaterial(material: ContainerMaterial): "aluminium" | "pet" 
 export const LOCAL_DB: Container[] = [
   // ── Aluminium Cans ──
   // Coca-Cola range
+  { barcode: "9300675001113", name: "Coca-Cola 375ml", brand: "Coca-Cola", size_ml: 375, material: "aluminium", weight_g: 14, refund_cents: 8, source: "local", confidence: "high" },
   { barcode: "9300675024457", name: "Coca-Cola 375ml", brand: "Coca-Cola", size_ml: 375, material: "aluminium", weight_g: 14, refund_cents: 8, source: "local", confidence: "high" },
   { barcode: "9300675024464", name: "Coke Zero 375ml", brand: "Coca-Cola", size_ml: 375, material: "aluminium", weight_g: 14, refund_cents: 8, source: "local", confidence: "high" },
   { barcode: "9300675024471", name: "Sprite 375ml", brand: "Coca-Cola", size_ml: 375, material: "aluminium", weight_g: 14, refund_cents: 8, source: "local", confidence: "high" },
@@ -290,8 +291,27 @@ function classifyByCategory(category: string, size_ml: number): ContainerMateria
   // Water → PET
   if (cat.includes("water")) return "pet";
 
-  // Wine/spirits → glass
-  if (cat.includes("wine") || cat.includes("spirit") || cat.includes("vodka") || cat.includes("whisky") || cat.includes("gin") || cat.includes("rum")) return "glass";
+  // Wine/spirits → glass (eligible in QLD Containers for Change since 1 Nov 2023, 150mL–3L)
+  if (
+    cat.includes("wine") ||
+    cat.includes("spirit") ||
+    cat.includes("vodka") ||
+    cat.includes("whisky") ||
+    cat.includes("whiskey") ||
+    cat.includes("bourbon") ||
+    cat.includes("scotch") ||
+    cat.includes("gin") ||
+    cat.includes("rum") ||
+    cat.includes("tequila") ||
+    cat.includes("champagne") ||
+    cat.includes("prosecco") ||
+    cat.includes("brandy") ||
+    cat.includes("liqueur") ||
+    cat.includes("shiraz") ||
+    cat.includes("chardonnay") ||
+    cat.includes("pinot") ||
+    cat.includes("sauvignon")
+  ) return "glass";
 
   // Juice in small sizes → liquid paperboard
   if ((cat.includes("juice") || cat.includes("popper") || cat.includes("milk")) && size_ml <= 350) return "liquid_paperboard";

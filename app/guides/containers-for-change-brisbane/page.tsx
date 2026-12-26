@@ -44,6 +44,14 @@ const faq = [
     q: "Do I have to drive to a depot?",
     a: "Not for the scan. You photograph the container at home, sort it into your own bags, and keep the 8¢ pending. Collection from the kerb happens when your suburb's volume run is on, not before.",
   },
+  {
+    q: "Why do I scan containers at home instead of dropping off an unsorted bag?",
+    a: "Scanning does two things: it proves your suburb has reached the 1,000-container volume needed to dispatch a local driver, and it tracks your individual 8¢ household sorting credit against your tagged bags before depot verification.",
+  },
+  {
+    q: "How is The Good Sort different from a body-corporate or apartment bin-room bag collection?",
+    a: "With most building bag collections, the 10¢ refund goes to the body corporate fund rather than the resident who bought the drinks. With The Good Sort, residents keep their own 8¢/container — either individually or by pooling kerb pickups with neighbours through an anonymous Building Syndicate (your name and unit number stay private).",
+  },
 ];
 
 export default function ContainersForChangeBrisbanePage() {
@@ -121,15 +129,13 @@ export default function ContainersForChangeBrisbanePage() {
         What you can do today
       </h2>
       <ol className="list-decimal pl-5 text-[15px] text-slate-600 space-y-3">
-        <li>Open the scanner and photograph one eligible can or bottle.</li>
+        <li>Open the scanner and photograph or barcode-scan one eligible can, bottle, popper, or QLD wine/spirit glass bottle.</li>
         <li>Confirm the material. An eligible container credits 8¢, pending.</li>
-        <li>Add your email, home address, and payout details so we can collect and pay you.</li>
-        <li>Sort into four bags at home: aluminium, PET, glass, and other.</li>
+        <li>Add your email and Brisbane address so your scans count toward a suburb run (PayID or bank details can be added anytime before $20 cleared).</li>
+        <li>Sort into four household bags at home: <strong>Aluminium cans (ALU)</strong>, <strong>Clear plastic bottles (CLR)</strong>, <strong>Coloured plastic &amp; poppers (COL)</strong>, and <strong>Glass bottles (GLS)</strong>.</li>
       </ol>
       <p className="text-[15px] text-slate-600 leading-relaxed mt-4">
-        You do not wait for a bin to be delivered, and you do not need neighbours
-        signed up before the first scan. The first household in a suburb is the
-        one that starts the count.
+        Use any sturdy household bags you already have — you do not wait for a wheelie bin to be delivered, and you do not need neighbours signed up before your first scan. Live in an apartment? Join with your unit address to connect with an anonymous Building Syndicate so residents keep their own 8¢/can instead of donating it to body corporate.
       </p>
 
       <h2 className="text-xl font-display font-extrabold text-slate-900 mt-12 mb-3">
@@ -191,6 +197,10 @@ export default function ContainersForChangeBrisbanePage() {
         Sorting credits are a private reward, not the 10¢ Containers for Change
         refund. We are not claiming approval as a refund point.{" "}
         <Link href="/terms" className="underline">Terms</Link>
+        {" · "}
+        <Link href="/privacy" className="underline">Privacy</Link>
+        {" · "}
+        <Link href="/flyer" className="underline">Printable flyer</Link>
         {" · "}
         <Link href="/" className="underline">Home</Link>
         {" · "}

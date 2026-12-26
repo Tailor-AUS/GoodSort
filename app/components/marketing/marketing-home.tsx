@@ -276,18 +276,19 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
         </div>
 
         {/* Floating Apple iOS 26 Liquid Glass Top Bar */}
-        <header className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 pt-1 pb-4 flex items-center justify-between gap-3">
-          <Link href="/" className="inline-flex items-center gap-2.5 min-h-[44px]">
+        <header className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 pt-1 pb-4">
+          <div className="flex items-center justify-between gap-3">
+          <Link href="/" className="inline-flex items-center gap-2.5 min-h-[44px] rounded-full liquid-glass-pill pl-1.5 pr-3.5 py-1">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/images/tgs-glass-icon.webp"
               alt=""
               aria-hidden="true"
-              width={32}
-              height={32}
-              className="h-8 w-8 rounded-[9px] shadow-md"
+              width={28}
+              height={28}
+              className="h-7 w-7 rounded-[8px] shadow-md"
             />
-            <span className="font-display font-extrabold text-[17px] tracking-tight text-white glass-text-shadow">
+            <span className="font-display font-extrabold text-[15px] sm:text-[16px] tracking-tight text-white glass-text-shadow">
               thegoodsort.org
             </span>
           </Link>
@@ -315,6 +316,12 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
               Bags
             </Link>
             <Link
+              href="/flyer"
+              className="min-h-[36px] px-4 py-1.5 rounded-full text-white/90 hover:text-white hover:bg-white/10 text-[13px] font-semibold inline-flex items-center transition-colors"
+            >
+              Flyer
+            </Link>
+            <Link
               href="/runner/signup"
               className="min-h-[36px] px-4 py-1.5 rounded-full text-white/90 hover:text-white hover:bg-white/10 text-[13px] font-semibold inline-flex items-center transition-colors"
             >
@@ -329,10 +336,30 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
               if (hasValidToken()) { void waitlistContinuePath().then((path) => router.push(path)); return; }
               setShowAuth(true);
             }}
-            className="min-h-[42px] px-4 py-2 rounded-full liquid-glass-pill text-[13px] font-bold text-white hover:bg-white/25 active:scale-[0.97] transition-all"
+            className="min-h-[42px] px-4 py-2 rounded-full liquid-glass-pill text-[13px] font-bold text-white hover:bg-white/25 active:scale-[0.97] transition-all shrink-0"
           >
             Start Free
           </button>
+          </div>
+
+          {/* Mobile compact quick-nav pills so 390px visitors can reach Suburbs, Bags, Flyer, and Runners */}
+          <nav
+            aria-label="Mobile navigation"
+            className="mt-2.5 flex md:hidden items-center justify-center gap-1.5 flex-wrap"
+          >
+            <Link href="/marketplace#suburb-map" className="min-h-[36px] px-3 py-1 rounded-full liquid-glass-pill text-[12px] font-semibold text-white inline-flex items-center">
+              Suburbs
+            </Link>
+            <Link href="/bags" className="min-h-[36px] px-3 py-1 rounded-full liquid-glass-pill text-[12px] font-semibold text-white inline-flex items-center">
+              Bags
+            </Link>
+            <Link href="/flyer" className="min-h-[36px] px-3 py-1 rounded-full liquid-glass-pill text-[12px] font-semibold text-white inline-flex items-center">
+              Flyer
+            </Link>
+            <Link href="/runner/signup" className="min-h-[36px] px-3 py-1 rounded-full liquid-glass-pill text-[12px] font-semibold text-white inline-flex items-center">
+              Runners
+            </Link>
+          </nav>
         </header>
 
         {/* Centerpiece Hero Typography + Liquid Glass Scan Capsule */}
@@ -367,7 +394,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
                   Scan a container · earn 8¢
                 </p>
                 <p className="text-[12px] font-medium text-slate-700 truncate">
-                  Moorooka, Annerley, Tarragindi &amp; Brisbane suburbs
+                  Moorooka, Annerley, Tarragindi &amp; Brisbane
                 </p>
               </div>
               <span className="h-11 w-11 shrink-0 rounded-full bg-gradient-to-b from-emerald-500 to-emerald-600 text-white flex items-center justify-center shadow-lg shadow-emerald-900/25 group-hover:scale-105 transition-transform">
@@ -400,24 +427,51 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
             )
           )}
 
-          <p className="text-white/75 text-[12px] max-w-md mx-auto">
-            An 8¢ sorting credit paid after pickup and depot verification.{" "}
-            <a href="/terms" className="underline text-white hover:text-emerald-200">How it works</a>.
+          <p className="text-white/90 text-[12px] max-w-md mx-auto glass-text-shadow">
+            An 8¢ sorting credit paid after pickup and depot verification (including QLD wine &amp; spirit glass bottles).{" "}
+            <a href="#how-it-works" className="underline font-semibold text-white hover:text-emerald-200">How it works</a>.
           </p>
 
           {place && (
             <div className="mt-6 max-w-md mx-auto liquid-glass rounded-2xl px-4 py-3.5 text-left">
-              <p className="text-[11px] font-bold text-emerald-200 uppercase tracking-wider mb-1">{place}</p>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <p className="text-[11px] font-bold text-emerald-200 uppercase tracking-wider glass-text-shadow">{place}</p>
+                <span className="text-[11px] font-bold text-white/90 tabular-nums">
+                  {growth === null ? "Checking…" : `${(scanned ?? 0).toLocaleString()} / ${LIVE_VOLUME_THRESHOLD.toLocaleString()}`}
+                </span>
+              </div>
               <p className="text-[15px] font-semibold text-white">
-                {dayLive
+                {growth === null
+                  ? `Loading live ${place} volume…`
+                  : dayLive
                   ? `Enough containers for a driver trip — bag out when we collect.`
                   : scanned === 0
-                    ? `Be the first scan here.`
+                    ? `Be the first scan in ${place} — 1,000 cans unlocks kerb pickup.`
                     : `${scanned?.toLocaleString()}/${LIVE_VOLUME_THRESHOLD.toLocaleString()} containers. ${needed.toLocaleString()} more and we drive.`}
               </p>
+              <div className="h-1.5 rounded-full bg-white/20 overflow-hidden mt-2.5">
+                <div
+                  className="h-full rounded-full bg-emerald-400 transition-all"
+                  style={{ width: `${Math.max(Math.min(100, Math.round(((scanned ?? 0) / LIVE_VOLUME_THRESHOLD) * 100)), (scanned ?? 0) > 0 ? 6 : 4)}%` }}
+                />
+              </div>
               <div className="mt-3">
                 <InviteActions url={shareUrl} message={shareMessage} compact />
               </div>
+              {(() => {
+                const known = findSuburb(place);
+                if (!known) return null;
+                return (
+                  <div className="mt-2.5 pt-2.5 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                    <Link href={`/flyer?suburb=${known.slug}`} className="font-semibold text-emerald-200 hover:text-white underline">
+                      Print {known.name} QR flyer
+                    </Link>
+                    <Link href={`/brisbane/${known.slug}/card`} className="font-semibold text-white/90 hover:text-white underline">
+                      6-up letterbox cards →
+                    </Link>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>
@@ -448,15 +502,13 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
                     </span>
                   </div>
                   <div>
-                    <p className="text-[12px] text-white/85 tabular-nums mb-1.5">
-                      {s.containers > 0
-                        ? `${s.containers.toLocaleString()} / ${LIVE_VOLUME_THRESHOLD.toLocaleString()} cans`
-                        : `1,000 cans unlocks kerb pickup`}
+                    <p className="text-[12px] text-white/90 tabular-nums mb-1.5 glass-text-shadow">
+                      {`${s.containers.toLocaleString()} / ${LIVE_VOLUME_THRESHOLD.toLocaleString()} cans`}
                     </p>
-                    <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
+                    <div className="h-1.5 rounded-full bg-white/20 overflow-hidden">
                       <div
                         className="h-full rounded-full bg-emerald-400"
-                        style={{ width: `${Math.max(progressPct, s.containers > 0 ? 6 : 4)}%` }}
+                        style={{ width: `${Math.max(progressPct, s.containers > 0 ? 6 : 0)}%` }}
                       />
                     </div>
                   </div>
@@ -510,19 +562,19 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
             <div className="space-y-9">
               <StepRow icon={<Home className="w-5 h-5" />} color="from-slate-800 to-slate-950" num={1}
                 title="Scan a container"
-                body="Point your camera at a can or bottle. 8¢ pending, straight away."
+                body="Point your camera at a can, plastic bottle, popper, or QLD wine/spirit glass bottle (150mL–3L). 8¢ pending, straight away."
                 tag="Scan first" tagColor="bg-slate-100 text-slate-700" />
               <StepRow icon={<Recycle className="w-5 h-5" />} color="from-emerald-600 to-teal-700" num={2}
-                title="Sort into your bags"
-                body="Four streams at home: cans, clear plastic, coloured plastic, glass."
-                tag="Your bags, your sort" tagColor="bg-emerald-50 text-emerald-800" />
+                title="Sort into your own bags"
+                body="Use any 4 household bags (Woolies/Coles or garbage bags) for Aluminium (ALU), Clear Plastic (CLR), Coloured Plastic & Poppers (COL), and Glass (GLS)."
+                tag="Your own bags — no wheelie bins" tagColor="bg-emerald-50 text-emerald-800" />
               <StepRow icon={<Truck className="w-5 h-5" />} color="from-slate-800 to-slate-950" num={3}
                 title="Suburb volume run"
-                body={`At about ${LIVE_VOLUME_THRESHOLD} containers in your suburb, we drive. Bag out; we do the depot run.`}
+                body={`At about ${LIVE_VOLUME_THRESHOLD} containers in your suburb, we drive. Tag and put your bags by the front gate; we handle the depot trip.`}
                 tag="One driver trip" tagColor="bg-slate-100 text-slate-700" />
               <StepRow icon={<Banknote className="w-5 h-5" />} color="from-emerald-500 to-emerald-700" num={4}
                 title="Get paid 8¢/can — plus Good Sort Points"
-                body="Credits clear after depot verification. Share your link to earn 100 Good Sort Points when a neighbour joins plus 1 bonus point on every container they sort."
+                body="Credits clear to PayID or bank from $20 after depot verification. Share your link to earn 100 Good Sort Points when a neighbour joins plus 1 point/can (non-cash points track street rank and unlock community rewards)."
                 tag="8¢ credit + Good Sort Points" tagColor="bg-emerald-50 text-emerald-800" />
             </div>
           </div>

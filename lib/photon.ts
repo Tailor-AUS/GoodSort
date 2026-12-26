@@ -200,10 +200,30 @@ export function extractTypedStreetStem(streetQuery: string | undefined | null, t
   return cleaned.length >= 3 ? cleaned : undefined;
 }
 
-function matchesStreetStem(f: PhotonFeature, stem?: string): boolean {
-  if (!stem) return true;
+/**
+ * Scores how closely a Photon feature's street/name matches the user's typed street stem:
+ * 0 = exact stem substring match (e.g. "ekibin" in "Ekibin Road")
+ * 1 = singular/plural-normalized stem match (e.g. "wellers" -> "weller" in "Weller Road")
+ * 2 = no street match
+ */
+function streetStemScore(f: PhotonFeature, stem?: string): number {
+  if (!stem) return 0;
   const candidate = (f.properties.street || f.properties.name || "").toLowerCase();
-  return candidate.includes(stem);
+  if (!candidate) return 2;
+  if (candidate.includes(stem)) return 0;
+  // Handle common local plural/possessive variants ("Wellers Rd" -> "Weller Road")
+  if (stem.length >= 4 && stem.endsWith("s") && candidate.includes(stem.slice(0, -1))) {
+    return 1;
+  }
+  const tokens = stem.split(/\s+/).filter((t) => t.length >= 4);
+  if (tokens.length > 0 && tokens.every((t) => candidate.includes(t) || (t.endsWith("s") && candidate.includes(t.slice(0, -1))))) {
+    return 1;
+  }
+  return 2;
+}
+
+function matchesStreetStem(f: PhotonFeature, stem?: string): boolean {
+  return streetStemScore(f, stem) < 2;
 }
 
 export async function searchPhoton(query: string, limit = 6): Promise<PhotonFeature[]> {
@@ -263,31 +283,53 @@ export async function searchPhoton(query: string, limit = 6): Promise<PhotonFeat
     }
   }
 
-  return merged
-    .sort((a, b) => {
-      if (streetStem) {
-        const aSt = matchesStreetStem(a, streetStem) ? 0 : 1;
-        const bSt = matchesStreetStem(b, streetStem) ? 0 : 1;
-        if (aSt !== bSt) return aSt - bSt;
-      }
-      if (typedSuburb) {
-        const aSub = matchesSuburb(a, typedSuburb) ? 0 : 1;
-        const bSub = matchesSuburb(b, typedSuburb) ? 0 : 1;
-        if (aSub !== bSub) return aSub - bSub;
-      }
-      const aHasStreet = a.properties.street ? 0 : 1;
-      const bHasStreet = b.properties.street ? 0 : 1;
-      if (aHasStreet !== bHasStreet) return aHasStreet - bHasStreet;
-      const aExact =
-        bareHouseNum && a.properties.housenumber?.toLowerCase() === bareHouseNum.toLowerCase() ? 0 : 1;
-      const bExact =
-        bareHouseNum && b.properties.housenumber?.toLowerCase() === bareHouseNum.toLowerCase() ? 0 : 1;
-      if (aExact !== bExact) return aExact - bExact;
-      const ah = a.properties.housenumber ? 0 : 1;
-      const bh = b.properties.housenumber ? 0 : 1;
-      return ah - bh;
-    })
-    .slice(0, limit);
+  // Fallback 3: retry with trailing 's' stripped from street name ("Wellers Road" -> "Weller Road")
+  if (!aborted && streetOnly && !hasExactStreetAndSuburbHit() && remainingMs() > 250) {
+    const expanded = expandRoadAbbreviations(streetOnly);
+    const singularized = expanded.replace(/\b([a-z]{4,})s\b(?=\s+(?:road|street|avenue|crescent|drive|terrace|parade|court|close|place|lane|way)\b)/gi, "$1");
+    if (singularized.toLowerCase() !== expanded.toLowerCase()) {
+      const fb3 = await fetchPhotonRaw(singularized, fetchLimit, typedNum, remainingMs());
+      addUnique(fb3.features);
+    }
+  }
+
+  const ranked = merged.sort((a, b) => {
+    if (streetStem) {
+      const aSt = streetStemScore(a, streetStem);
+      const bSt = streetStemScore(b, streetStem);
+      if (aSt !== bSt) return aSt - bSt;
+    }
+    if (typedSuburb) {
+      const aSub = matchesSuburb(a, typedSuburb) ? 0 : 1;
+      const bSub = matchesSuburb(b, typedSuburb) ? 0 : 1;
+      if (aSub !== bSub) return aSub - bSub;
+    }
+    const aHasStreet = a.properties.street ? 0 : 1;
+    const bHasStreet = b.properties.street ? 0 : 1;
+    if (aHasStreet !== bHasStreet) return aHasStreet - bHasStreet;
+    const aExact =
+      bareHouseNum && a.properties.housenumber?.toLowerCase() === bareHouseNum.toLowerCase() ? 0 : 1;
+    const bExact =
+      bareHouseNum && b.properties.housenumber?.toLowerCase() === bareHouseNum.toLowerCase() ? 0 : 1;
+    if (aExact !== bExact) return aExact - bExact;
+    const ah = a.properties.housenumber ? 0 : 1;
+    const bh = b.properties.housenumber ? 0 : 1;
+    return ah - bh;
+  });
+
+  // Deduplicate by final formatted display label so multiple OSM road segments
+  // or adjacent POIs never render identical duplicate rows in the dropdown.
+  const deduped: PhotonFeature[] = [];
+  const seenLabels = new Set<string>();
+  for (const f of ranked) {
+    const labelKey = formatPhotonAddress(f.properties, trimmed).toLowerCase();
+    if (!seenLabels.has(labelKey)) {
+      seenLabels.add(labelKey);
+      deduped.push(f);
+      if (deduped.length >= limit) break;
+    }
+  }
+  return deduped;
 }
 
 /** One-shot geocode: returns the best matching AU street/place, or null. */

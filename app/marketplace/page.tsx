@@ -23,7 +23,7 @@ function suburbSlug(name: string): string {
   return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
-const MAP_FIT_PADDING = { top: 96, bottom: 188, left: 48, right: 48 };
+const MAP_FIT_PADDING = { top: 118, bottom: 200, left: 48, right: 48 };
 
 export default function MarketplacePage() {
   const [overview, setOverview] = useState<MarketplaceOverview | null>(null);
@@ -306,7 +306,7 @@ export default function MarketplacePage() {
                     Brisbane volume
                   </h1>
                   <p className="text-[12px] text-slate-500 mt-0.5">
-                    ~1 km privacy radius · swipe up for suburbs
+                    ~1 km privacy radius · tap or drag bar for suburbs
                   </p>
                 </div>
                 <button
@@ -337,10 +337,17 @@ export default function MarketplacePage() {
                 </Link>
                 <Link
                   href="/bags"
-                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-900 text-[14px] font-semibold py-2.5 px-5 active:scale-[0.98] transition-all"
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-900 text-[14px] font-semibold py-2.5 px-4 active:scale-[0.98] transition-all"
                 >
                   <Package className="w-4 h-4" />
                   Bags
+                </Link>
+                <Link
+                  href={isRunner ? "/runner" : "/runner/signup"}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-900 text-[13px] font-semibold py-2.5 px-3.5 active:scale-[0.98] transition-all shrink-0"
+                >
+                  <Truck className="w-4 h-4" />
+                  Drive
                 </Link>
               </div>
 

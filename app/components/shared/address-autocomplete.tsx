@@ -108,7 +108,7 @@ export function AddressAutocomplete({ id, ariaLabel, value, onChange, onSelect, 
         placeholder={placeholder ?? "Start typing your address…"}
         autoFocus={autoFocus}
         autoComplete="off"
-        className={className ?? "w-full border border-slate-200 rounded-xl px-4 py-3.5 text-base text-slate-900 placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-green-500/30 focus:border-green-500"}
+        className={className ?? "w-full bg-white/95 border border-white/70 rounded-xl px-4 py-3.5 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/50 focus:border-emerald-400"}
       />
       {isExpanded && (
         <ul id={listboxId} role="listbox" className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg z-50 max-h-72 overflow-y-auto">
