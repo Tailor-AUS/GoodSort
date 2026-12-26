@@ -3,10 +3,19 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
-import { apiUrl, persistWaitlistFromUrl, readReferrerId, waitlistContinuePath } from "@/lib/config";
+import { apiUrl, NEXT_PATH_KEY, persistWaitlistFromUrl, readReferrerId, sanitizeNextPath, waitlistContinuePath } from "@/lib/config";
 import { track } from "@/lib/analytics";
 import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
 import { Logo } from "@/app/components/shared/logo";
+
+function loginUrlWithNext(): string {
+  if (typeof window === "undefined") return "/login";
+  const fromUrl = sanitizeNextPath(new URLSearchParams(window.location.search).get("next"));
+  let fromStorage: string | undefined;
+  try { fromStorage = sanitizeNextPath(sessionStorage.getItem(NEXT_PATH_KEY)); } catch { /* ignore */ }
+  const next = fromUrl ?? fromStorage;
+  return next ? `/login?next=${encodeURIComponent(next)}` : "/login";
+}
 
 export default function VerifyPage() {
   const [otp, setOtp] = useState("");
@@ -20,7 +29,7 @@ export default function VerifyPage() {
   useEffect(() => {
     persistWaitlistFromUrl();
     const stored = sessionStorage.getItem("goodsort_verify_email");
-    if (!stored) { router.push("/login"); return; }
+    if (!stored) { router.push(loginUrlWithNext()); return; }
     setEmail(stored);
     const localCode = sessionStorage.getItem("goodsort_dev_otp");
     if (localCode && localCode.length === 6) {
@@ -142,7 +151,7 @@ export default function VerifyPage() {
           </button>
           <button
             type="button"
-            onClick={() => router.push("/login")}
+            onClick={() => router.push(loginUrlWithNext())}
             className="w-full text-center text-[13px] text-white/75 hover:text-white font-medium py-2 transition-colors"
           >
             Use different email

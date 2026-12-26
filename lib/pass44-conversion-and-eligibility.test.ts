@@ -2,7 +2,7 @@ import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { classifyMaterialFromOFF, lookupLocal } from "./containers.ts";
+import { assessQldBarcodeEligibility, classifyMaterialFromOFF, createUnknownContainer, lookupLocal } from "./containers.ts";
 import { searchPhoton } from "./photon.ts";
 
 const ROOT = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
@@ -28,6 +28,56 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
     assert.equal(classifyMaterialFromOFF({ categories: "Bourbon Whiskey" }), "glass");
     assert.equal(classifyMaterialFromOFF({ categories: "Champagne & Prosecco" }), "glass");
     assert.equal(classifyMaterialFromOFF({ categories: "Agave Tequila" }), "glass");
+
+    // Signed-out / barcode QLD eligibility guard: only verified 150mL-3L eligible drinks credit +8c
+    assert.equal(assessQldBarcodeEligibility(coke).status, "eligible");
+    assert.equal(assessQldBarcodeEligibility(createUnknownContainer("9999999999999")).status, "unverified");
+    assert.equal(
+      assessQldBarcodeEligibility({
+        barcode: "9300633100010",
+        name: "Pauls Full Cream Milk 2L",
+        brand: "Pauls",
+        size_ml: 2000,
+        material: "hdpe",
+        weight_g: 40,
+        refund_cents: 8,
+        source: "openfoodfacts",
+        confidence: "high",
+        sizeKnown: true,
+        categories: "Milks, Dairy",
+      }).status,
+      "ineligible",
+    );
+    assert.equal(
+      assessQldBarcodeEligibility({
+        barcode: "5000281020010",
+        name: "Mini Whisky 50ml",
+        brand: "Example",
+        size_ml: 50,
+        material: "glass",
+        weight_g: 100,
+        refund_cents: 8,
+        source: "openfoodfacts",
+        confidence: "high",
+        sizeKnown: true,
+      }).status,
+      "ineligible",
+    );
+    assert.equal(
+      assessQldBarcodeEligibility({
+        barcode: "9300675999999",
+        name: "Mystery Soda",
+        brand: "Unknown",
+        size_ml: 375,
+        material: "aluminium",
+        weight_g: 14,
+        refund_cents: 8,
+        source: "openfoodfacts",
+        confidence: "medium",
+        sizeKnown: false,
+      }).status,
+      "unverified",
+    );
   });
 
   it("deduplicates identical Photon dropdown rows and ranks singularized street stems above unrelated streets", async () => {
@@ -87,17 +137,23 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
     assert.match(brisbaneIndex, /<SuburbFinder\s*\/>/);
   });
 
-  it("fixes /scan signed-out barcode preview, desktop fallback card, and non-generic refusal banner", () => {
+  it("fixes /scan signed-out barcode preview, camera-unavailable fallback, and explicit confirmRefusal", () => {
     const scan = read("app/scan/page.tsx");
     assert.match(scan, /pendingBarcodePreview/);
+    assert.match(scan, /assessQldBarcodeEligibility/);
+    assert.match(scan, /Excluded in QLD/);
+    assert.match(scan, /Check on save/);
     assert.match(scan, /Back to scanner/);
     assert.match(scan, /9300675001113/);
-    assert.match(scan, /isServerRefusal/);
+    assert.match(scan, /const \[confirmRefusal, setConfirmRefusal\] = useState\(false\)/);
+    assert.match(scan, /const isServerRefusal = apiError && confirmRefusal && Boolean\(aiMessage\)/);
+    assert.match(scan, /!cameraReady && cameraUnavailable/);
+    assert.match(scan, /Starting camera…/);
     assert.match(scan, /wine &amp; spirit glass bottles/i);
     assert.match(scan, /Not eligible under QLD Containers for Change/);
   });
 
-  it("fixes /onboard progressive payout, unit CTA, AddressAutocomplete white input, PostScanSetup 16px inputs, /flyer wrapping, /invite signed-out preview, and /runner/signup bike/walk UX", () => {
+  it("fixes /onboard progressive payout, unit CTA, AddressAutocomplete white input, PostScanSetup collapsed payout & 16px inputs, /flyer wrapping, /invite next return path, and /runner/signup bike/walk UX", () => {
     const onboard = read("app/(auth)/onboard/page.tsx");
     assert.match(onboard, /showPayoutSection/);
     assert.match(onboard, /Join building waitlist/);
@@ -108,7 +164,9 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
 
     const postScan = read("app/components/shared/post-scan-setup.tsx");
     assert.doesNotMatch(postScan, /text-\[15px\] text-slate-900/);
-    assert.match(postScan, /const wantPayout = editingPayout && \(hasEnteredPayout \|\| !wantAddress\);/);
+    assert.match(postScan, /setEditingPayout\(addressComplete \|\| isPublicBinScan\)/);
+    assert.match(postScan, /const wantPayout = editingPayout;/);
+    assert.match(postScan, /Add PayID or bank details now/);
 
     const flyer = read("app/flyer/page.tsx");
     assert.match(flyer, /break-all sm:break-words/);
@@ -117,6 +175,13 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
     const invite = read("app/invite/page.tsx");
     assert.match(invite, /signedOutPreview/);
     assert.match(invite, /Sign in for your personal link/);
+    assert.match(invite, /setNeedsAddress\(true\)/);
+
+    const login = read("app/(auth)/login/page.tsx");
+    assert.match(login, /\/verify\?next=/);
+
+    const verify = read("app/(auth)/verify/page.tsx");
+    assert.match(verify, /loginUrlWithNext/);
 
     const runnerSignup = read("app/(runner)/runner/signup/page.tsx");
     assert.match(runnerSignup, /vehicleType === "car" \|\| vehicleType === "ute"/);

@@ -13,6 +13,7 @@ import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
 export default function InvitePage() {
   const router = useRouter();
   const [signedOutPreview, setSignedOutPreview] = useState(false);
+  const [needsAddress, setNeedsAddress] = useState(false);
   const [suburb, setSuburb] = useState<string | null>(null);
   const [binDay, setBinDay] = useState<number | null>(null);
   const [growth, setGrowth] = useState<GrowthSuburb | null>(null);
@@ -37,7 +38,7 @@ export default function InvitePage() {
         const meRes = await fetch(apiUrl("/api/profiles/me/payout"), { headers: authHeaders() }).catch(() => null);
         if (meRes?.status === 401) {
           clearAuth();
-          router.replace("/login");
+          router.replace("/login?next=/invite");
           return;
         }
         const me = meRes && meRes.ok ? await meRes.json().catch(() => null) : null;
@@ -49,7 +50,9 @@ export default function InvitePage() {
       }
       if (!hhId) {
         if (hasValidToken()) {
-          router.replace("/onboard");
+          // Signed-in members without a saved street still have a personal referral link
+          // via their profileId — keep them on /invite instead of bouncing away to /onboard.
+          setNeedsAddress(true);
           return;
         }
         setSignedOutPreview(true);
@@ -62,12 +65,12 @@ export default function InvitePage() {
         ]);
         if (hhRes.status === 401) {
           clearAuth();
-          router.replace("/login");
+          router.replace("/login?next=/invite");
           return;
         }
         const hh = hhRes.ok ? await hhRes.json().catch(() => null) : null;
         if (residentialNeedsStreet(hh)) {
-          router.replace("/onboard");
+          setNeedsAddress(true);
           return;
         }
         if (hh?.suburb) setSuburb(hh.suburb);
@@ -158,12 +161,16 @@ export default function InvitePage() {
             <Users className="w-7 h-7 text-emerald-100" />
           </div>
           <h1 className="text-2xl font-display font-extrabold text-white glass-text-shadow text-center mb-2">
-            {building
+            {needsAddress
+              ? "Share your personal link"
+              : building
               ? (dayLive ? `${titleSuburb(suburb ?? "")} volume can unlock` : "Invite houses to scan")
               : (dayLive ? `${titleSuburb(suburb ?? "")} can unlock` : "Build suburb volume")}
           </h1>
           <p className="text-[14px] text-white/85 text-center leading-relaxed mb-6">
-            {building
+            {needsAddress
+              ? "Your personal referral link is ready. Share it with Brisbane neighbours to earn +100 Good Sort Points when they join plus +1 point on every container they sort."
+              : building
               ? (dayLive
                 ? "Street volume has hit a driver trip. Common-area pickups are still phase 2. Invite more houses to scan so the first trip is full."
                 : `${waiting} house${waiting === 1 ? "" : "s"} scanning near ${suburb ? titleSuburb(suburb) : "your suburb"}. You do not count toward suburb volume.`)
@@ -174,6 +181,14 @@ export default function InvitePage() {
           <div className="mb-3">
             <InviteActions url={inviteUrl} message={message} />
           </div>
+          {needsAddress && (
+            <Link
+              href="/onboard"
+              className="mb-3 flex items-center justify-center min-h-[44px] rounded-xl bg-emerald-500/30 border border-emerald-200/50 px-4 py-2 text-center text-[13px] font-bold text-white hover:bg-emerald-500/45"
+            >
+              Add your Brisbane pickup address →
+            </Link>
+          )}
           {network && (
             <div className="mb-4 rounded-2xl liquid-glass-emerald px-3.5 py-2.5 text-center text-[12px] font-semibold text-white">
               Your neighbour network: {network.sortersCount} sorter{network.sortersCount === 1 ? "" : "s"} · {network.referredContainers} container{network.referredContainers === 1 ? "" : "s"} ·{" "}

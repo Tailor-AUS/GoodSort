@@ -40,6 +40,17 @@ public class Pass44GoodSort1AndVisionTests
     [InlineData("2024 L. Pinot Gris 750ml", "glass", true)]
     [InlineData("Brown Brothers Moscato 200ml bottle", "glass", true)]
     [InlineData("Aperol Spritz Liqueur 70cl bottle", "glass", true)]
+    [InlineData("Jacob's Creek Rosé 750ml", "glass", true)]
+    [InlineData("Whispering Angel Rose Wine 750ml", "glass", true)]
+    [InlineData("Dry Rose 750ml glass bottle", "glass", true)]
+    [InlineData("Sparkling Wine 750ml", "glass", true)]
+    [InlineData("Fortified Wine 750ml", "glass", true)]
+    [InlineData("Rose Water 250ml glass bottle", "glass", false)]
+    [InlineData("Organic Rosewater 500ml", "glass", false)]
+    [InlineData("Rosehip Syrup 200ml", "glass", false)]
+    [InlineData("Fortified Oat Milk 1L", "glass", false)]
+    [InlineData("Sparkling Apple Juice 1L", "glass", false)]
+    [InlineData("Methylated Spirits 1L glass bottle", "glass", false)]
     [InlineData("Jack Daniel's Whiskey 50ml mini bottle", "glass", false)]
     [InlineData("Vodka 100ml nip bottle", "glass", false)]
     [InlineData("Mini Shiraz bottle", "glass", false)]
@@ -130,6 +141,29 @@ public class Pass44GoodSort1AndVisionTests
         Assert.True(parsed.Containers[0].Eligible);
         Assert.DoesNotContain("not eligible", parsed.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("QLD-eligible", parsed.Message);
+    }
+
+    [Fact]
+    public void ParseChatVisionJson_rewrites_contradictory_banner_on_mixed_eligible_and_excluded_scans()
+    {
+        var raw = JsonSerializer.Serialize(new
+        {
+            containers = new[]
+            {
+                new { name = "Penfolds Max's Pinot Noir 750ml glass bottle", material = "glass", count = 1, eligible = false },
+                new { name = "Pauls Full Cream Milk 2L", material = "hdpe", count = 1, eligible = false },
+            },
+            message = "Neither the wine bottle nor the milk bottle is eligible under CDS.",
+        });
+
+        var parsed = VisionService.ParseChatVisionJson(raw);
+        Assert.NotNull(parsed);
+        Assert.Equal(2, parsed!.Containers.Count);
+        Assert.True(parsed.Containers[0].Eligible);
+        Assert.False(parsed.Containers[1].Eligible);
+        Assert.DoesNotContain("neither", parsed.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("1 QLD-eligible container", parsed.Message);
+        Assert.Contains("1 excluded item skipped", parsed.Message);
     }
 
     [Fact]

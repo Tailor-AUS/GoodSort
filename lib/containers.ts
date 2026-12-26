@@ -15,7 +15,14 @@ export interface Container {
   refund_cents: number;
   source: "local" | "openfoodfacts" | "heuristic" | "user";
   confidence: "high" | "medium" | "low";
+  sizeKnown?: boolean;
+  categories?: string;
 }
+
+export type QldBarcodeEligibility = {
+  status: "eligible" | "ineligible" | "unverified";
+  reason?: string;
+};
 
 // ── Material classification from bag system ──
 
@@ -200,7 +207,8 @@ export async function lookupOpenFoodFacts(barcode: string): Promise<Container | 
 
     const name = p.productName || "Unknown Product";
     const qty = p.quantity || "";
-    const size_ml = parseSize(qty);
+    const parsedSize = parseSizeOrNull(qty);
+    const size_ml = parsedSize ?? 375;
     const material = classifyMaterialFromOFF({
       packaging_materials_tags: p.packagingMaterialsTags,
       packaging: p.packaging,
@@ -217,6 +225,8 @@ export async function lookupOpenFoodFacts(barcode: string): Promise<Container | 
       refund_cents: 8,
       source: "openfoodfacts",
       confidence: p.packagingMaterialsTags?.length > 0 ? "high" : "medium",
+      sizeKnown: parsedSize !== null,
+      categories: typeof p.categories === "string" ? p.categories : undefined,
     };
   } catch {
     // An abort lands here too, which is the point: a timeout is just another
@@ -261,14 +271,85 @@ export function classifyMaterialFromOFF(product: Record<string, unknown>): Conta
   return classifyByCategory(categories, 375);
 }
 
-function parseSize(qty: string): number {
-  const match = qty.match(/(\d+\.?\d*)\s*(ml|l|cl)/i);
-  if (!match) return 375;
+function parseSizeOrNull(qty: string): number | null {
+  const match = qty.match(/(\d+\.?\d*)\s*(ml|l|cl)\b/i);
+  if (!match) return null;
   const val = parseFloat(match[1]);
+  if (!Number.isFinite(val) || val <= 0) return null;
   const unit = match[2].toLowerCase();
   if (unit === "l") return Math.round(val * 1000);
   if (unit === "cl") return Math.round(val * 10);
   return Math.round(val);
+}
+
+const QLD_EXCLUDED_PRODUCT_REGEX =
+  /\b(?:cask|bladder|goon|cordial|concentrate|syrup|vinegar|cooking\s+oil|olive\s+oil|canola\s+oil|sunflower\s+oil|vegetable\s+oil|sesame\s+oil|sauce|dressing|marinade|glaze|health\s+tonic|medicine|rose\s*water|rosewater|methylated|turpentine|detergent|shampoo|soap|bleach)\b/i;
+const MILK_PRODUCT_REGEX = /\b(?:milk|dairy)\b/i;
+const FLAVOURED_MILK_REGEX =
+  /\b(?:chocolate|choc|strawberry|iced\s*coffee|coffee|vanilla|banana|mocha|caramel|honeycomb|malt|flavoured|flavored|baileys|liqueur)\b/i;
+const PURE_JUICE_REGEX = /\b(?:juice|nectar)\b/i;
+
+/**
+ * Assess QLD Containers for Change eligibility for a barcode lookup before
+ * promising an 8c sorting credit or bag stream on a signed-out preview.
+ */
+export function assessQldBarcodeEligibility(container: Container): QldBarcodeEligibility {
+  if (container.source === "local") {
+    return { status: "eligible" };
+  }
+  if (container.source === "heuristic" || container.confidence === "low") {
+    return {
+      status: "unverified",
+      reason: "Not in our QLD barcode database yet — sign in or snap a Photo AI scan to check eligibility & bag stream.",
+    };
+  }
+
+  const descriptor = `${container.name} ${container.brand} ${container.categories ?? ""}`;
+  if (QLD_EXCLUDED_PRODUCT_REGEX.test(descriptor)) {
+    return {
+      status: "ineligible",
+      reason: "Excluded under QLD Containers for Change (cask wine, cordials, oils, sauces, and non-beverage products don't qualify).",
+    };
+  }
+
+  const sizeKnown = container.sizeKnown !== false;
+  if (sizeKnown && (container.size_ml < 150 || container.size_ml > 3000)) {
+    return {
+      status: "ineligible",
+      reason: "QLD Containers for Change only covers drink containers between 150mL and 3L.",
+    };
+  }
+
+  if (MILK_PRODUCT_REGEX.test(descriptor)) {
+    if (!FLAVOURED_MILK_REGEX.test(descriptor)) {
+      return {
+        status: "ineligible",
+        reason: "Plain milk containers aren't eligible under QLD Containers for Change.",
+      };
+    }
+    if (sizeKnown && container.size_ml >= 1000) {
+      return {
+        status: "ineligible",
+        reason: "Flavoured milk containers 1L or larger aren't eligible in QLD.",
+      };
+    }
+  }
+
+  if (PURE_JUICE_REGEX.test(descriptor) && sizeKnown && container.size_ml >= 1000) {
+    return {
+      status: "ineligible",
+      reason: "Pure fruit & vegetable juice containers 1L or larger aren't eligible in QLD.",
+    };
+  }
+
+  if (!sizeKnown) {
+    return {
+      status: "unverified",
+      reason: "Couldn't confirm container size (QLD requires 150mL–3L) — snap a Photo AI scan or sign in to check.",
+    };
+  }
+
+  return { status: "eligible" };
 }
 
 // ── Source 3: Category + size heuristic ──
@@ -353,5 +434,6 @@ export function createUnknownContainer(barcode: string): Container {
     refund_cents: 8,
     source: "heuristic",
     confidence: "low",
+    sizeKnown: false,
   };
 }

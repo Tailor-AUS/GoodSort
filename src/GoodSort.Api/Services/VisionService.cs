@@ -192,11 +192,11 @@ public class VisionService
     // deterministically while keeping casks, miniatures (<150mL), >3L containers,
     // cooking vinegars/sauces, and drinking glassware ineligible.
     private static readonly Regex QldWineSpiritRegex = new(
-        @"\b(?:wine|shiraz|cabernet|merlot|pinot|chardonnay|sauvignon|riesling|semillon|prosecco|champagne|sparkling|ros[eé]|moscato|grenache|tempranillo|malbec|sangiovese|verdelho|viognier|cava|vermouth|fortified|tawny|muscat|whisky|whiskey|bourbon|scotch|vodka|gin|rum|tequila|mezcal|brandy|cognac|liqueur|spirits?|aperol|campari|baileys|kahlua|cointreau|sake|soju)\b",
+        @"\b(?:wine|shiraz|cabernet|merlot|pinot|chardonnay|sauvignon|riesling|semillon|prosecco|champagne|sparkling\s+(?:wine|shiraz|ros[eé]|brut|cuv[eé]e|pinot|chardonnay|moscato|prosecco|vintage)|rosé|rose\s+(?:wine|sparkling|brut|cuv[eé]e|blend|pinot|grenache|shiraz|syrah|vintage)|(?:wine|sparkling|brut|cuv[eé]e|pinot|grenache|shiraz|syrah|dry|french|provence)\s+rose|moscato|grenache|tempranillo|malbec|sangiovese|verdelho|viognier|cava|vermouth|fortified\s+wine|tawny|muscat|whisky|whiskey|bourbon|scotch|vodka|gin|rum|tequila|mezcal|brandy|cognac|liqueur|spirits?|aperol|campari|baileys|kahlua|cointreau|sake|soju)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex NonEligibleWineSpiritContextRegex = new(
-        @"\b(?:cask|bladder|goon|sachet|pouch|box|bag|vinegar|cooking|sauce|oil|syrup|cordial|essence|extract|glaze|marinade|jam|jelly|glassware|tumbler|goblet|flute|decanter|carafe)\b",
+        @"\b(?:cask|bladder|goon|sachet|pouch|box|bag|vinegar|cooking|sauce|oil|syrup|cordial|essence|extract|glaze|marinade|jam|jelly|glassware|tumbler|goblet|flute|decanter|carafe|rose\s*water|rosewater|rose\s*hip|rosehip|flower\s+water|methylated|mineral\s+spirits?|white\s+spirits?|turpentine|solvent|paint|thinner|cleaner|detergent|perfume|cologne|medicine|health\s+tonic|plain\s+milk|full\s+cream\s+milk|skim\s+milk|oat\s+milk|soy\s+milk|almond\s+milk|fruit\s+juice|apple\s+juice|orange\s+juice|grape\s+juice|100%\s+juice)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex DrinkingGlassRegex = new(
@@ -212,7 +212,7 @@ public class VisionService
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex ContradictoryIneligibleMessageRegex = new(
-        @"\b(?:not\s+(?:cds\s+)?eligible|ineligible|aren['’]t\s+eligible|isn['’]t\s+eligible|not\s+included|excluded)\b",
+        @"\b(?:not\s+(?:cds\s+)?eligible|ineligible|aren['’]t\s+eligible|isn['’]t\s+eligible|no\s+eligible|not\s+included|not\s+accepted|excluded|doesn['’]t\s+qualify|don['’]t\s+qualify|do\s+not\s+qualify|neither\b[^.]{0,80}\beligible)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     public static bool TryExtractVolumeMl(string? text, out double volumeMl)
@@ -814,14 +814,17 @@ No containers (blurry):
                 result.Containers = normalizedList;
 
                 // If an upstream model marked a QLD-eligible glass wine/spirit bottle ineligible
-                // and authored a matching "not eligible" banner, replace the contradictory copy.
+                // and authored a matching "not eligible" banner, replace the contradictory copy —
+                // both for all-eligible scans and mixed scans containing excluded items.
                 if (promotedAny
                     && result.Containers.Count > 0
-                    && result.Containers.All(c => c.Eligible)
                     && ContradictoryIneligibleMessageRegex.IsMatch(result.Message))
                 {
-                    var totalPromoted = result.Containers.Sum(c => c.Count);
-                    result.Message = $"Spotted {totalPromoted} QLD-eligible {(totalPromoted == 1 ? "container" : "containers")} — ready to sort!";
+                    var eligibleCount = result.Containers.Where(c => c.Eligible).Sum(c => c.Count);
+                    var ineligibleCount = result.Containers.Where(c => !c.Eligible).Sum(c => c.Count);
+                    result.Message = ineligibleCount > 0
+                        ? $"Spotted {eligibleCount} QLD-eligible {(eligibleCount == 1 ? "container" : "containers")} ({ineligibleCount} excluded {(ineligibleCount == 1 ? "item" : "items")} skipped) — ready to sort!"
+                        : $"Spotted {eligibleCount} QLD-eligible {(eligibleCount == 1 ? "container" : "containers")} — ready to sort!";
                 }
 
                 return result;

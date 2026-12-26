@@ -46,8 +46,9 @@ test("OnboardPage persists hh.id before residentialNeedsStreet early return and 
 test("Standalone /scan clamps item counts and reconciles server totalContainers on confirm()", () => {
   const src = readFileSync(join(ROOT, "app", "scan", "page.tsx"), "utf8");
   const confirmIdx = src.indexOf("async function confirm()");
-  assert.ok(confirmIdx !== -1, "Expected confirm() in app/scan/page.tsx");
-  const confirmBlock = src.slice(confirmIdx, confirmIdx + 1900);
+  const confirmEnd = src.indexOf("async function confirmAndScanNext()", confirmIdx);
+  assert.ok(confirmIdx !== -1 && confirmEnd > confirmIdx, "Expected confirm() in app/scan/page.tsx");
+  const confirmBlock = src.slice(confirmIdx, confirmEnd);
 
   assert.match(confirmBlock, /Math\.max\(0,\s*Math\.min\(100,\s*r\.count\)\)/);
   assert.match(confirmBlock, /typeof data\.totalContainers === "number"/);
