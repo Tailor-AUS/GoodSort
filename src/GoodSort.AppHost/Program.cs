@@ -15,7 +15,7 @@ if (builder.ExecutionContext.IsRunMode)
     api.WithReference(sql).WaitFor(sql);
 
     // Next.js frontend (local dev only — production runs on Azure Static Web Apps)
-    builder.AddNpmApp("frontend", "../../", "dev")
+    builder.AddJavaScriptApp("frontend", "../../", "dev")
         .WithHttpEndpoint(env: "PORT")
         .WithExternalHttpEndpoints()
         .WithEnvironment("NEXT_PUBLIC_API_URL", api.GetEndpoint("http"));

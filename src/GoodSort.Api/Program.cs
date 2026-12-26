@@ -1073,7 +1073,7 @@ app.MapPost("/api/scan/photo/confirm", async (HttpContext ctx, PhotoConfirmReque
     {
         await db.SaveChangesAsync();
     }
-    catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException or ArgumentException)
+    catch (Exception ex) when (StatusClaim.IsDuplicateKeyViolation(db, ex))
     {
         db.ChangeTracker.Clear();
         return Results.BadRequest(new { error = "Those containers have already been added. Take a fresh photo to scan more." });
@@ -1437,6 +1437,9 @@ app.MapPost("/api/households", async (HttpContext ctx, HouseholdCreateRequest re
             nonAdminUid,
             () => Atomic.RunAsync<(Household, bool, bool)>(db, async () =>
             {
+                // Reset in-memory backfill accumulators and navigation graph so SQL execution-strategy retries remain idempotent.
+                ResetHouseholdForRetry(household);
+
                 var profileSnapshot = await db.Profiles.AsNoTracking()
                     .Where(p => p.Id == nonAdminUid)
                     .Select(p => new { p.Id, p.HouseholdId, p.ReferrerId })
@@ -1591,6 +1594,9 @@ app.MapPost("/api/households", async (HttpContext ctx, HouseholdCreateRequest re
     {
         await Atomic.RunAsync(db, async () =>
         {
+            // Reset in-memory backfill accumulators and navigation graph so SQL execution-strategy retries remain idempotent.
+            ResetHouseholdForRetry(household);
+
             db.Households.Add(household);
 
             Bin? createdBin = null;
@@ -2130,6 +2136,9 @@ app.MapPost("/api/waitlist/unit-complex", async (HttpContext ctx, UnitComplexWai
             nonAdminUnitUid,
             () => Atomic.RunAsync<(Household, bool)>(db, async () =>
             {
+                // Reset in-memory backfill accumulators and navigation graph so SQL execution-strategy retries remain idempotent.
+                ResetHouseholdForRetry(placeholder);
+
                 var snap = await db.Profiles.AsNoTracking()
                     .Where(p => p.Id == nonAdminUnitUid)
                     .Select(p => new { p.Id, p.HouseholdId })
@@ -2387,7 +2396,7 @@ app.MapPost("/api/profiles", async (HttpContext ctx, ProfileCreateRequest req, G
     var profile = new Profile
     {
         Id = callerId.Value,
-        Name = (req.Name ?? "").Trim(),
+        Name = SanitizeProfileName(req.Name),
         IsAdmin = false,
         Role = "sorter",
         PendingCents = 0,
@@ -2565,24 +2574,26 @@ legacyRoutes.MapPost("/api/routes/{id:guid}/claim", async (HttpContext ctx, Guid
     // Trusting the body would let anyone assign a route to another user.
     var callerId = ctx.GetCallerId();
     if (callerId is null) return Results.Unauthorized();
-    var route = await db.Routes
-        .Include(r => r.Stops.OrderBy(s => s.Sequence))
-        .Include(r => r.Depot)
-        .FirstOrDefaultAsync(r => r.Id == id);
-    if (route is null || route.Status != "pending") return Results.BadRequest("Not available");
+    var preview = await db.Routes.AsNoTracking()
+        .Where(r => r.Id == id)
+        .Select(r => new { r.Id, r.Status })
+        .FirstOrDefaultAsync();
+    if (preview is null || preview.Status != "pending") return Results.BadRequest("Not available");
 
     return await Atomic.RunAsync<IResult>(db, async () =>
     {
-        if (!await StatusClaim.TryAssignDriverToRoute(db, route.Id, callerId.Value))
+        if (!await StatusClaim.TryAssignDriverToRoute(db, id, callerId.Value))
             return Results.BadRequest("Not available");
 
-        route.Status = "claimed";
-        route.DriverId = callerId.Value;
-        route.ClaimedAt ??= DateTime.UtcNow;
         var profile = await db.Profiles.FindAsync(callerId.Value);
         if (profile is not null) profile.Role = "both";
         await db.SaveChangesAsync();
-        return Results.Ok(route);
+
+        var claimedRoute = await db.Routes.AsNoTracking()
+            .Include(r => r.Stops.OrderBy(s => s.Sequence))
+            .Include(r => r.Depot)
+            .FirstOrDefaultAsync(r => r.Id == id);
+        return Results.Ok(claimedRoute);
     });
 }).RequireAuthorization();
 
@@ -2636,10 +2647,12 @@ legacyRoutes.MapPost("/api/routes/{routeId:guid}/stops/{stopId:guid}/skip",
 
 legacyRoutes.MapPost("/api/routes/{id:guid}/settle", async (HttpContext ctx, Guid id, GoodSortDbContext db, IConfiguration cfg) =>
 {
-    var route = await db.Routes.Include(r => r.Stops).Include(r => r.Depot)
-        .FirstOrDefaultAsync(r => r.Id == id);
-    if (route is null || route.Status != "at_depot") return Results.BadRequest();
-    if (route.DriverId != ctx.GetCallerId() && !ctx.IsAdmin()) return Results.Forbid();
+    var preview = await db.Routes.AsNoTracking()
+        .Where(r => r.Id == id)
+        .Select(r => new { r.Id, r.Status, r.DriverId })
+        .FirstOrDefaultAsync();
+    if (preview is null || preview.Status != "at_depot") return Results.BadRequest();
+    if (preview.DriverId != ctx.GetCallerId() && !ctx.IsAdmin()) return Results.Forbid();
 
     // Claim the transition before crediting anyone. The check above is a
     // courtesy for a clear error message; it is not the guard. Two settles
@@ -2653,10 +2666,15 @@ legacyRoutes.MapPost("/api/routes/{id:guid}/settle", async (HttpContext ctx, Gui
     // pending — and unretryable, because the status guard then rejects it.
     // Settling twice overpays and can be reconciled; settling zero times owes
     // money with no way to reach it.
-    return await Atomic.RunAsync(db, async () =>
+    var (response, creditedHouseholdIds) = await Atomic.RunAsync<(IResult Result, List<Guid> CreditedHouseholdIds)>(db, async () =>
     {
-    if (!await StatusClaim.TryClaimRoute(db, route.Id, from: "at_depot", to: "settled"))
-        return Results.BadRequest(new { error = "This route has already been settled." });
+    if (!await StatusClaim.TryClaimRoute(db, id, from: "at_depot", to: "settled"))
+        return (Results.BadRequest(new { error = "This route has already been settled." }), new List<Guid>());
+
+    var route = await db.Routes.Include(r => r.Stops).Include(r => r.Depot)
+        .FirstOrDefaultAsync(r => r.Id == id);
+    if (route is null)
+        return (Results.NotFound(), new List<Guid>());
 
     var householdRateCents = CrpSettlement.ActiveHouseholdRateCents(cfg);
     var pickedUp = route.Stops.Where(s => s.Status == "picked_up").ToList();
@@ -2664,11 +2682,9 @@ legacyRoutes.MapPost("/api/routes/{id:guid}/settle", async (HttpContext ctx, Gui
     var driverPayout = totalCollected * 5; // 5c per container, no base
 
     route.DriverPayoutCents = driverPayout;
-    // Status and SettledAt were written by the claim above; mirror them onto
-    // the tracked entity so the response body matches what is stored.
     route.Status = "settled"; route.SettledAt ??= DateTime.UtcNow;
 
-    var creditedHouseholds = new List<Household>();
+    var creditedIds = new List<Guid>();
     foreach (var stop in pickedUp)
     {
         var hh = await db.Households.Include(h => h.Members).FirstOrDefaultAsync(h => h.Id == stop.HouseholdId);
@@ -2723,7 +2739,7 @@ legacyRoutes.MapPost("/api/routes/{id:guid}/settle", async (HttpContext ctx, Gui
             hh.BinIsOut = false;
             hh.BinIsOutAt = null;
         }
-        creditedHouseholds.Add(hh);
+        creditedIds.Add(hh.Id);
     }
 
     if (route.DriverId.HasValue)
@@ -2742,20 +2758,24 @@ legacyRoutes.MapPost("/api/routes/{id:guid}/settle", async (HttpContext ctx, Gui
     }
 
     await db.SaveChangesAsync();
+    return (Results.Ok(new { route.Id, driverPayout, totalCollected }), creditedIds);
+    });
 
-    _ = Task.Run(async () =>
+    if (creditedHouseholdIds.Count > 0)
     {
-        try
+        _ = Task.Run(async () =>
         {
-            using var scope = app.Services.CreateScope();
-            var notif = scope.ServiceProvider.GetRequiredService<NotificationService>();
-            foreach (var hh in creditedHouseholds) await notif.SendPickupConfirmation(hh.Id);
-        }
-        catch (Exception ex) { app.Logger.LogError(ex, "Route post-pickup email burst failed"); }
-    });
+            try
+            {
+                using var scope = app.Services.CreateScope();
+                var notif = scope.ServiceProvider.GetRequiredService<NotificationService>();
+                foreach (var hhId in creditedHouseholdIds) await notif.SendPickupConfirmation(hhId);
+            }
+            catch (Exception ex) { app.Logger.LogError(ex, "Route post-pickup email burst failed"); }
+        });
+    }
 
-    return Results.Ok(new { route.Id, driverPayout, totalCollected });
-    });
+    return response;
 }).RequireAuthorization();
 
 // ── Depots ──
@@ -2912,19 +2932,26 @@ app.MapGet("/api/admin/cashouts/batch/{batchId:guid}", async (Guid batchId, Cash
     var reexported = await cashout.ReexportBatchAsync(batchId);
     return reexported is { } r
         ? Results.Text(r.Content, r.ContentType)
-        : Results.NotFound(new { error = "Batch not found orABA payouts closed." });
+        : Results.NotFound(new { error = "Batch not found or ABA payouts closed." });
 }).RequireAuthorization(AuthHelpers.AdminPolicy);
 
 // ── Admin: Mark a processing cashout (or whole batch) as paid ──
 app.MapPost("/api/admin/cashouts/{id:guid}/mark-paid", async (Guid id, GoodSortDbContext db) =>
 {
-    var row = await db.CashoutRequests.FindAsync(id);
-    if (row is null) return Results.NotFound();
-    if (row.Status != "processing" && row.Status != "pending")
-        return Results.BadRequest(new { error = $"Cannot mark cashout in status '{row.Status}' as paid." });
-    row.Status = "paid";
-    row.ProcessedAt ??= DateTime.UtcNow;
-    await db.SaveChangesAsync();
+    var exists = await db.CashoutRequests.AsNoTracking().AnyAsync(c => c.Id == id);
+    if (!exists) return Results.NotFound();
+
+    if (!await StatusClaim.TryMarkCashoutPaid(db, id))
+    {
+        var currentStatus = await db.CashoutRequests.AsNoTracking()
+            .Where(c => c.Id == id)
+            .Select(c => c.Status)
+            .FirstOrDefaultAsync();
+        if (currentStatus is null) return Results.NotFound();
+        return Results.BadRequest(new { error = $"Cannot mark cashout in status '{currentStatus}' as paid." });
+    }
+
+    var row = await db.CashoutRequests.AsNoTracking().FirstAsync(c => c.Id == id);
     return Results.Ok(new { row.Id, row.Status, row.BatchId, row.AmountCents });
 }).RequireAuthorization(AuthHelpers.AdminPolicy);
 
@@ -2937,7 +2964,13 @@ app.MapPost("/api/admin/cashouts/{id:guid}/refund", async (Guid id, GoodSortDbCo
     return await Atomic.RunAsync(db, async () =>
     {
         if (!await StatusClaim.TryCancelCashout(db, id, allowProcessing: true))
-            return Results.BadRequest(new { error = $"Cannot refund cashout in status '{existing.Status}'." });
+        {
+            var currentStatus = await db.CashoutRequests.AsNoTracking()
+                .Where(c => c.Id == id)
+                .Select(c => c.Status)
+                .FirstOrDefaultAsync() ?? existing.Status;
+            return Results.BadRequest(new { error = $"Cannot refund cashout in status '{currentStatus}'." });
+        }
 
         var user = await db.Profiles.FindAsync(existing.UserId);
         if (user is not null)
@@ -4501,7 +4534,7 @@ app.MapPatch("/api/profiles/{id:guid}", async (HttpContext ctx, Guid id, Profile
     if (!ctx.IsOwnerOrAdmin(id)) return Results.Forbid();
     var profile = await db.Profiles.FindAsync(id);
     if (profile is null) return Results.NotFound();
-    if (req.Name is not null) profile.Name = req.Name.Trim();
+    if (req.Name is not null) profile.Name = SanitizeProfileName(req.Name);
     if (req.HouseholdId is Guid targetHhId && profile.HouseholdId != targetHhId)
     {
         // Guard cross-tenant household attachment: attaching to another member's
@@ -5337,7 +5370,7 @@ app.MapPost("/api/marketplace/runs/{id:guid}/claim", async (HttpContext ctx, Gui
 {
     var profileId = ctx.GetCallerId();
     if (profileId is null) return Results.Unauthorized();
-    var run = await db.Runs
+    var run = await db.Runs.AsNoTracking()
         .Include(r => r.Stops.OrderBy(s => s.Sequence))
         .Include(r => r.DropPoint)
         .FirstOrDefaultAsync(r => r.Id == id);
@@ -5346,7 +5379,7 @@ app.MapPost("/api/marketplace/runs/{id:guid}/claim", async (HttpContext ctx, Gui
     if (run.ExpiresAt <= DateTime.UtcNow)
         return Results.BadRequest(new { error = "Run expired" });
 
-    var runner = await db.RunnerProfiles.FirstOrDefaultAsync(rp => rp.ProfileId == profileId.Value);
+    var runner = await db.RunnerProfiles.AsNoTracking().FirstOrDefaultAsync(rp => rp.ProfileId == profileId.Value);
     if (runner is null)
         return Results.BadRequest(new { error = "Not registered as runner" });
     if (runner.ApprovalStatus == "suspended")
@@ -5359,42 +5392,44 @@ app.MapPost("/api/marketplace/runs/{id:guid}/claim", async (HttpContext ctx, Gui
     // so two runners tapping Claim at once never both receive the stop list.
     var result = await pricing.CalculateRate(run, runner);
 
-    return await StatusClaim.WithUserGateAsync(runner.Id, () => Atomic.RunAsync<IResult>(db, async () =>
+    var (claimResponse, claimedRunId) = await StatusClaim.WithUserGateAsync(runner.Id, () => Atomic.RunAsync<(IResult Result, Guid? ClaimedRunId)>(db, async () =>
     {
         var alreadyHasActiveRun = await db.Runs.AsNoTracking().AnyAsync(r =>
             r.RunnerId == runner.Id
             && (r.Status == "claimed" || r.Status == "in_progress" || r.Status == "delivering"));
         if (alreadyHasActiveRun)
-            return Results.BadRequest(new { error = "Finish or release your current active run before claiming another." });
+            return (Results.BadRequest(new { error = "Finish or release your current active run before claiming another." }), (Guid?)null);
 
         var won = await StatusClaim.TryAssignRunnerToRun(
             db, run.Id, runner.Id, result.PerContainerCents, result.EstimatedPayoutCents, result.PricingTier);
         if (!won)
-            return Results.BadRequest(new { error = "Run has already been claimed by another runner." });
+            return (Results.BadRequest(new { error = "Run has already been claimed by another runner." }), (Guid?)null);
 
-        run.PerContainerCents = result.PerContainerCents;
-        run.EstimatedPayoutCents = result.EstimatedPayoutCents;
-        run.PricingTier = result.PricingTier;
-        run.RunnerId = runner.Id;
-        run.Status = "claimed";
-        run.ClaimedAt ??= DateTime.UtcNow;
+        var claimedRun = await db.Runs.AsNoTracking()
+            .Include(r => r.Stops.OrderBy(s => s.Sequence))
+            .Include(r => r.DropPoint)
+            .FirstOrDefaultAsync(r => r.Id == run.Id);
 
-        // Notify households on this run whose bags are not yet marked on the kerb
-        var claimedRunId = run.Id;
+        // Return run with stops and drop point (now includes lat/lng for navigation)
+        return (Results.Ok(claimedRun), (Guid?)run.Id);
+    }), ctx.RequestAborted);
+
+    if (claimedRunId is Guid committedRunId)
+    {
+        // Notify households on this run whose bags are not yet marked on the kerb (post-commit)
         _ = Task.Run(async () =>
         {
             try
             {
                 using var scope = app.Services.CreateScope();
                 var notif = scope.ServiceProvider.GetRequiredService<NotificationService>();
-                await notif.SendRunClaimedBagOutAlert(claimedRunId);
+                await notif.SendRunClaimedBagOutAlert(committedRunId);
             }
-            catch (Exception ex) { app.Logger.LogError(ex, "Run-claimed bag-out email failed for run {RunId}", claimedRunId); }
+            catch (Exception ex) { app.Logger.LogError(ex, "Run-claimed bag-out email failed for run {RunId}", committedRunId); }
         });
+    }
 
-        // Return run with stops and drop point (now includes lat/lng for navigation)
-        return Results.Ok(run);
-    }), ctx.RequestAborted);
+    return claimResponse;
 }).RequireAuthorization();
 
 // ── Marketplace: Release a claimed run (before collection starts) ──
@@ -5437,16 +5472,19 @@ app.MapPost("/api/marketplace/runs/{id:guid}/release", async (HttpContext ctx, G
 // ── Marketplace: Start a run ──
 app.MapPost("/api/marketplace/runs/{id:guid}/start", async (HttpContext ctx, Guid id, GoodSortDbContext db) =>
 {
-    var run = await db.Runs
+    var run = await db.Runs.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id);
+    if (run is null || run.Status != "claimed") return Results.BadRequest();
+    if (!await CallerOwnsRun(ctx, run, db)) return Results.Forbid();
+
+    var expectedRunnerId = ctx.IsAdmin() ? (Guid?)null : run.RunnerId;
+    if (!await StatusClaim.TryStartRun(db, run.Id, expectedRunnerId, DateTime.UtcNow))
+        return Results.BadRequest();
+
+    var updated = await db.Runs.AsNoTracking()
         .Include(r => r.Stops.OrderBy(s => s.Sequence))
         .Include(r => r.DropPoint)
         .FirstOrDefaultAsync(r => r.Id == id);
-    if (run is null || run.Status != "claimed") return Results.BadRequest();
-    if (!await CallerOwnsRun(ctx, run, db)) return Results.Forbid();
-    run.Status = "in_progress";
-    run.StartedAt = DateTime.UtcNow;
-    await db.SaveChangesAsync();
-    return Results.Ok(run);
+    return Results.Ok(updated);
 }).RequireAuthorization();
 
 // ── Marketplace: Arrive at stop ──
@@ -5645,9 +5683,14 @@ app.MapPost("/api/marketplace/runs/{runId:guid}/stops/{stopId:guid}/pickup",
         var isSafeHttps = candidate.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             && Uri.TryCreate(candidate, UriKind.Absolute, out var parsedUri)
             && parsedUri.Scheme == Uri.UriSchemeHttps;
-        var isSafeDataImage = candidate.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase);
+        // Allow safe raster data-URIs only — explicitly blocks data:image/svg+xml stored XSS.
+        var isSafeDataImage =
+            candidate.StartsWith("data:image/jpeg;base64,", StringComparison.OrdinalIgnoreCase)
+            || candidate.StartsWith("data:image/jpg;base64,", StringComparison.OrdinalIgnoreCase)
+            || candidate.StartsWith("data:image/png;base64,", StringComparison.OrdinalIgnoreCase)
+            || candidate.StartsWith("data:image/webp;base64,", StringComparison.OrdinalIgnoreCase);
         if (!isSafeHttps && !isSafeDataImage)
-            return Results.BadRequest(new { error = "Pickup photo must be an https:// URL or data:image/ payload." });
+            return Results.BadRequest(new { error = "Pickup photo must be an https:// URL or a base64 JPEG/PNG/WebP image." });
         validatedPhotoUrl = candidate;
     }
 
@@ -5682,7 +5725,7 @@ app.MapPost("/api/marketplace/runs/{runId:guid}/stops/{stopId:guid}/skip",
 // ── Marketplace: Mark run as delivering (heading to drop point) ──
 app.MapPost("/api/marketplace/runs/{id:guid}/deliver", async (HttpContext ctx, Guid id, GoodSortDbContext db) =>
 {
-    var run = await db.Runs
+    var run = await db.Runs.AsNoTracking()
         .Include(r => r.Stops.OrderBy(s => s.Sequence))
         .Include(r => r.DropPoint)
         .FirstOrDefaultAsync(r => r.Id == id);
@@ -5693,15 +5736,21 @@ app.MapPost("/api/marketplace/runs/{id:guid}/deliver", async (HttpContext ctx, G
     if (run.Stops.Any(s => s.Status == "pending" || s.Status == "arrived"))
         return Results.BadRequest("Not all stops completed");
 
-    run.Status = "delivering";
-    await db.SaveChangesAsync();
-    return Results.Ok(run);
+    var expectedRunnerId = ctx.IsAdmin() ? (Guid?)null : run.RunnerId;
+    if (!await StatusClaim.TryDeliverRun(db, run.Id, expectedRunnerId))
+        return Results.BadRequest();
+
+    var updated = await db.Runs.AsNoTracking()
+        .Include(r => r.Stops.OrderBy(s => s.Sequence))
+        .Include(r => r.DropPoint)
+        .FirstOrDefaultAsync(r => r.Id == id);
+    return Results.Ok(updated);
 }).RequireAuthorization();
 
 // ── Marketplace: Complete delivery at drop point (with optional CRP/depot docket verification) ──
 app.MapPost("/api/marketplace/runs/{id:guid}/complete", async (HttpContext ctx, Guid id, GoodSortDbContext db) =>
 {
-    var run = await db.Runs
+    var run = await db.Runs.AsNoTracking()
         .Include(r => r.Stops.OrderBy(s => s.Sequence))
         .Include(r => r.DropPoint)
         .FirstOrDefaultAsync(r => r.Id == id);
@@ -5716,6 +5765,7 @@ app.MapPost("/api/marketplace/runs/{id:guid}/complete", async (HttpContext ctx, 
     }
 
     var kerbsideSum = run.Stops.Where(s => s.Status == "picked_up").Sum(s => Math.Max(0, s.ActualContainers ?? s.EstimatedContainers));
+    var nextDepotVerified = run.DepotVerifiedContainers;
     if (req?.DepotVerifiedContainers is int dvc && dvc >= 0)
     {
         // Non-admin runners cannot self-inflate DepotVerifiedContainers above kerbside/estimated volume.
@@ -5723,21 +5773,34 @@ app.MapPost("/api/marketplace/runs/{id:guid}/complete", async (HttpContext ctx, 
         var maxCap = ctx.IsAdmin()
             ? Math.Max(maxContainersPerStop * Math.Max(1, run.Stops.Count), 10000)
             : Math.Max(0, Math.Max(kerbsideSum, run.EstimatedContainers));
-        run.DepotVerifiedContainers = Math.Clamp(dvc, 0, maxCap);
+        nextDepotVerified = Math.Clamp(dvc, 0, maxCap);
     }
+    var nextCoexDocketRef = run.CoexDocketRef;
     if (!string.IsNullOrWhiteSpace(req?.CoexDocketRef))
     {
         var docket = req.CoexDocketRef.Trim();
-        run.CoexDocketRef = docket[..Math.Min(64, docket.Length)];
+        nextCoexDocketRef = docket[..Math.Min(64, docket.Length)];
     }
 
-    run.Status = "completed";
-    run.CompletedAt = DateTime.UtcNow;
-    run.DeliveredAt = DateTime.UtcNow;
-    run.ActualContainers = run.DepotVerifiedContainers ?? kerbsideSum;
+    var nextActualContainers = nextDepotVerified ?? kerbsideSum;
+    var expectedRunnerId = ctx.IsAdmin() ? (Guid?)null : run.RunnerId;
+    if (!await StatusClaim.TryCompleteRun(
+            db,
+            run.Id,
+            expectedRunnerId,
+            nextActualContainers,
+            nextDepotVerified,
+            nextCoexDocketRef,
+            DateTime.UtcNow))
+    {
+        return Results.BadRequest();
+    }
 
-    await db.SaveChangesAsync();
-    return Results.Ok(run);
+    var updated = await db.Runs.AsNoTracking()
+        .Include(r => r.Stops.OrderBy(s => s.Sequence))
+        .Include(r => r.DropPoint)
+        .FirstOrDefaultAsync(r => r.Id == id);
+    return Results.Ok(updated);
 }).RequireAuthorization();
 
 // ── Marketplace: Settle a completed run (Admin docket verification gate ONLY) ──
@@ -5746,8 +5809,11 @@ app.MapPost("/api/marketplace/runs/{id:guid}/settle", async (HttpContext ctx, Gu
     // Hard admin gate: runners may NEVER self-settle ClearedCents without staff docket verification.
     if (!ctx.IsAdmin()) return Results.Forbid();
 
-    var run = await db.Runs.Include(r => r.Stops).Include(r => r.DropPoint).FirstOrDefaultAsync(r => r.Id == id);
-    if (run is null || run.Status != "completed") return Results.BadRequest();
+    var preview = await db.Runs.AsNoTracking()
+        .Where(r => r.Id == id)
+        .Select(r => new { r.Id, r.Status })
+        .FirstOrDefaultAsync();
+    if (preview is null || preview.Status != "completed") return Results.BadRequest();
 
     CompleteRunRequest? adminDocketOverride = null;
     if (ctx.Request.ContentLength is > 0 || (ctx.Request.ContentType?.Contains("json", StringComparison.OrdinalIgnoreCase) ?? false))
@@ -5756,10 +5822,14 @@ app.MapPost("/api/marketplace/runs/{id:guid}/settle", async (HttpContext ctx, Gu
         catch { /* empty body uses run's recorded DepotVerifiedContainers */ }
     }
 
-    return await Atomic.RunAsync(db, async () =>
+    var (settleResponse, creditedHouseholdIds) = await Atomic.RunAsync<(IResult Result, List<Guid> CreditedHouseholdIds)>(db, async () =>
     {
-    if (!await StatusClaim.TryClaimRun(db, run.Id, from: "completed", to: "settled"))
-        return Results.BadRequest(new { error = "This run has already been settled." });
+    if (!await StatusClaim.TryClaimRun(db, id, from: "completed", to: "settled"))
+        return (Results.BadRequest(new { error = "This run has already been settled." }), new List<Guid>());
+
+    var run = await db.Runs.Include(r => r.Stops).Include(r => r.DropPoint).FirstOrDefaultAsync(r => r.Id == id);
+    if (run is null)
+        return (Results.NotFound(), new List<Guid>());
 
     var maxAdminCap = Math.Max(maxContainersPerStop * Math.Max(1, run.Stops.Count), 10000);
     if (adminDocketOverride?.DepotVerifiedContainers is int overrideDvc && overrideDvc >= 0)
@@ -5817,19 +5887,26 @@ app.MapPost("/api/marketplace/runs/{id:guid}/settle", async (HttpContext ctx, Gu
             payableByStopId[sh.Id]++;
     }
 
-    // Generate rating
-    var rating = await runnerService.GenerateRating(run);
-
-    // Update runner stats (level, streak, badges, efficiency)
-    await runnerService.UpdateRunnerStats(run);
-
-    // Credit the runner's profile
+    // Generate rating and update runner stats only when the runner account still exists
+    // (a runner who deleted their account after depot delivery must not block household settlement).
+    RunnerRating? rating = null;
+    var runnerCredited = false;
     if (run.RunnerId.HasValue)
     {
         var runner = await db.RunnerProfiles.Include(rp => rp.Profile).FirstOrDefaultAsync(rp => rp.Id == run.RunnerId);
-        if (runner?.Profile is not null)
-            runner.Profile.ClearedCents += run.ActualPayoutCents;
+        if (runner is not null)
+        {
+            rating = await runnerService.GenerateRating(run);
+            await runnerService.UpdateRunnerStats(run);
+            if (runner.Profile is not null)
+            {
+                runner.Profile.ClearedCents += run.ActualPayoutCents;
+                runnerCredited = true;
+            }
+        }
     }
+    if (!runnerCredited)
+        run.ActualPayoutCents = 0;
 
     var runBags = await db.SortedBags.Where(b => b.RunId == run.Id).ToListAsync();
     foreach (var bag in runBags)
@@ -5839,7 +5916,7 @@ app.MapPost("/api/marketplace/runs/{id:guid}/settle", async (HttpContext ctx, Gu
         bag.VerifiedContainers ??= bag.DeclaredContainers;
     }
 
-    var creditedHouseholds = new List<Household>();
+    var creditedIds = new List<Guid>();
     var totalHouseholdPayoutCents = 0;
     var totalMafiaCents = 0;
 
@@ -5912,7 +5989,7 @@ app.MapPost("/api/marketplace/runs/{id:guid}/settle", async (HttpContext ctx, Gu
             }
 
             if (payableCount > 0)
-                creditedHouseholds.Add(hh);
+                creditedIds.Add(hh.Id);
         }
     }
 
@@ -5935,25 +6012,13 @@ app.MapPost("/api/marketplace/runs/{id:guid}/settle", async (HttpContext ctx, Gu
 
     await db.SaveChangesAsync();
 
-    // Fire-and-forget post-pickup emails
-    _ = Task.Run(async () =>
-    {
-        try
-        {
-            using var scope = app.Services.CreateScope();
-            var notif = scope.ServiceProvider.GetRequiredService<NotificationService>();
-            foreach (var hh in creditedHouseholds) await notif.SendPickupConfirmation(hh.Id);
-        }
-        catch (Exception ex) { app.Logger.LogError(ex, "Post-pickup email burst failed"); }
-    });
-
-    return Results.Ok(new
+    var ok = Results.Ok(new
     {
         run.Id,
         run.ActualPayoutCents,
         run.ActualContainers,
-        rating = rating.Stars,
-        householdsCredited = creditedHouseholds.Count,
+        rating = rating?.Stars,
+        householdsCredited = creditedIds.Count,
         settlementMode = ledger.SettlementMode,
         bagsVerified = ledger.BagsVerified,
         householdPayoutCents = ledger.HouseholdPayoutCents,
@@ -5962,7 +6027,25 @@ app.MapPost("/api/marketplace/runs/{id:guid}/settle", async (HttpContext ctx, Gu
         proFormaCoexGrossDollars = CrpSettlement.BasisPointsToDollars(ledger.ProFormaCoexGrossBasisPoints),
         netMarginDollars = CrpSettlement.BasisPointsToDollars(ledger.NetMarginBasisPoints),
     });
+    return (ok, creditedIds);
     });
+
+    if (creditedHouseholdIds.Count > 0)
+    {
+        // Fire-and-forget post-pickup emails strictly AFTER transaction commit
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var scope = app.Services.CreateScope();
+                var notif = scope.ServiceProvider.GetRequiredService<NotificationService>();
+                foreach (var hhId in creditedHouseholdIds) await notif.SendPickupConfirmation(hhId);
+            }
+            catch (Exception ex) { app.Logger.LogError(ex, "Post-pickup email burst failed"); }
+        });
+    }
+
+    return settleResponse;
 }).RequireAuthorization();
 
 // ── Runner: My runs ──
@@ -6613,6 +6696,23 @@ static double HaversineKm(double lat1, double lng1, double lat2, double lng2)
     return R * 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
 }
 
+static string SanitizeProfileName(string? raw)
+{
+    var clean = CashoutService.SanitizeSingleLine(raw);
+    return clean.Length > 120 ? clean[..120].TrimEnd() : clean;
+}
+
+static void ResetHouseholdForRetry(Household household)
+{
+    household.Members.Clear();
+    household.PendingContainers = 0;
+    household.PendingValueCents = 0;
+    household.EstimatedWeightKg = 0;
+    household.EstimatedBags = 0;
+    household.LastScanAt = null;
+    household.Materials = new MaterialBreakdown();
+}
+
 static async Task<ForceReleaseOutcome> ForceReleaseRunAsync(
     Guid runId,
     bool forceEvenIfPickedUp,
@@ -6621,8 +6721,10 @@ static async Task<ForceReleaseOutcome> ForceReleaseRunAsync(
     PricingService pricing,
     IConfiguration cfg)
 {
-    return await Atomic.RunAsync(db, async () =>
+    Task<ForceReleaseOutcome> Run() => Atomic.RunAsync(db, async () =>
     {
+        await StatusClaim.AcquireRunRowLockAsync(db, runId);
+
         var run = await db.Runs
             .Include(r => r.Stops)
             .FirstOrDefaultAsync(r => r.Id == runId);
@@ -6708,6 +6810,10 @@ static async Task<ForceReleaseOutcome> ForceReleaseRunAsync(
             run.PerContainerCents,
             run.EstimatedPayoutCents);
     });
+
+    return await (StatusClaim.IsInMemory(db)
+        ? StatusClaim.WithUserGateAsync(runId, Run)
+        : Run());
 }
 
 record ProfileCreateRequest(string? Name);

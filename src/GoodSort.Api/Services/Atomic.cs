@@ -34,14 +34,20 @@ public static class Atomic
     /// <summary>
     /// Executes <paramref name="work"/> in a transaction and commits it. Any
     /// exception rolls back the claim along with everything else, so the
-    /// operation can be retried.
+    /// operation can be retried. On execution-strategy retries (<c>attempt &gt; 0</c>),
+    /// clears the EF change tracker first so mutations tracked on a rolled-back
+    /// attempt are never re-applied or double-credited on the retry.
     /// </summary>
     public static async Task<T> RunAsync<T>(
         GoodSortDbContext db, Func<Task<T>> work, CancellationToken ct = default)
     {
         var strategy = db.Database.CreateExecutionStrategy();
+        var attempt = 0;
         return await strategy.ExecuteAsync(async () =>
         {
+            if (attempt++ > 0)
+                db.ChangeTracker.Clear();
+
             IDbContextTransaction? tx = null;
             try
             {
