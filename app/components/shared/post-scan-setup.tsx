@@ -336,7 +336,8 @@ export function PostScanSetup({
           setAccountName((prev) => prev || payoutRes.profileName);
         }
 
-        if (hhRes && !residentialNeedsStreet(hhRes)) {
+        const addressComplete = Boolean(hhRes && !residentialNeedsStreet(hhRes));
+        if (addressComplete) {
           setHasCompleteAddress(true);
           setEditingAddress(false);
           setSavedAddressLabel(hhRes.address || titleSuburb(hhRes.suburb ?? ""));
@@ -369,12 +370,15 @@ export function PostScanSetup({
           }
         } else {
           setHasSavedPayout(false);
-          setEditingPayout(true);
+          // Keep payout collapsed during initial home-address setup so the prefilled
+          // email PayID never blocks saving a first-time address. Auto-open when
+          // address is already saved (or on a public-bin scan).
+          setEditingPayout(addressComplete || isPublicBinScan);
         }
       } catch {
         if (!cancelled) {
           setEditingAddress(!isPublicBinScan);
-          setEditingPayout(true);
+          setEditingPayout(isPublicBinScan);
         }
       } finally {
         if (!cancelled) setChecking(false);
@@ -433,6 +437,9 @@ export function PostScanSetup({
     }
 
     const wantAddress = editingAddress && !isPublicBinScan;
+    // Payout is collapsed by default during initial home-address setup so new members
+    // aren't blocked by prefilled PayID details on scan #1. It only validates and saves
+    // when the user explicitly opens payout editing (or when address is already saved).
     const wantPayout = editingPayout;
     const trimmedName = name.trim() || accountName.trim();
 
@@ -657,7 +664,7 @@ export function PostScanSetup({
                 ? "Container banked"
                 : "Done"
               : showSetupForm
-              ? !hasCompleteAddress && !isPublicBinScan && !hasSavedPayout
+              ? !hasCompleteAddress && !isPublicBinScan && editingPayout
                 ? "Where do we collect & pay you?"
                 : !hasCompleteAddress && !isPublicBinScan
                 ? "Where should we collect your cans?"
@@ -669,7 +676,9 @@ export function PostScanSetup({
           <p className="text-slate-500 text-[13px] mt-1">
             {totalItems} container{totalItems !== 1 ? "s" : ""} noted{binName ? ` at ${binName}` : ""}.{" "}
             {showSetupForm && !checking
-              ? "Add your home pickup & payout details once so we can collect your bags and pay you."
+              ? editingAddress && !isPublicBinScan && !editingPayout
+                ? "Add your Brisbane address once so we know where to collect your bags. You can add PayID anytime before $20 cashout."
+                : "Add your home pickup & payout details once so we can collect your bags and pay you."
               : "Credits clear once we collect your bags and verify at the depot."}
           </p>
         </div>
@@ -702,7 +711,7 @@ export function PostScanSetup({
                         if (!accountNameTouched) setAccountName(v);
                       }}
                       placeholder="e.g. Alex Taylor"
-                      className="w-full border border-slate-200 bg-white rounded-xl px-3.5 py-3 text-[15px] text-slate-900 placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-green-500/30 focus:border-green-500"
+                      className="w-full border border-slate-200 bg-white rounded-xl px-3.5 py-3 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-green-500/30 focus:border-green-500"
                     />
                   </div>
 
@@ -726,7 +735,7 @@ export function PostScanSetup({
                         lookupBinDay(sel.lat, sel.lng, sel.address);
                       }}
                       placeholder="Start typing your street address…"
-                      className="w-full border border-slate-200 bg-white rounded-xl px-3.5 py-3 text-[15px] text-slate-900 placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-green-500/30 focus:border-green-500"
+                      className="w-full border border-slate-200 bg-white rounded-xl px-3.5 py-3 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-green-500/30 focus:border-green-500"
                     />
                     {lat != null && lng != null && (
                       <p className="text-[11px] text-green-700 font-medium mt-1">
@@ -780,7 +789,17 @@ export function PostScanSetup({
                       How we pay you
                     </p>
                   </div>
-                  <span className="text-[11px] font-semibold text-slate-400">From $20 cleared</span>
+                  {!isPublicBinScan && editingAddress ? (
+                    <button
+                      type="button"
+                      onClick={() => { setEditingPayout(false); setError(""); }}
+                      className="text-[11px] font-bold text-slate-500 hover:text-slate-800"
+                    >
+                      Skip for now
+                    </button>
+                  ) : (
+                    <span className="text-[11px] font-semibold text-slate-500">From $20 cleared</span>
+                  )}
                 </div>
 
                 <PayoutFields
@@ -802,6 +821,23 @@ export function PostScanSetup({
                   defaultEmail={defaultEmail}
                 />
               </div>
+            ) : !hasSavedPayout && !isPublicBinScan && editingAddress ? (
+              <button
+                type="button"
+                onClick={() => setEditingPayout(true)}
+                className="w-full min-h-[44px] rounded-2xl border border-dashed border-slate-300 bg-slate-50/80 hover:bg-slate-100 px-4 py-3 text-left flex items-center justify-between gap-3 transition-colors"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-6 h-6 rounded-lg bg-green-100 text-green-700 flex items-center justify-center shrink-0">
+                    <Wallet className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-bold text-slate-800">Add PayID or bank details now</p>
+                    <p className="text-[11px] text-slate-500">Optional — only needed when you reach $20</p>
+                  </div>
+                </div>
+                <span className="text-[12px] font-bold text-green-700 shrink-0">+ Add</span>
+              </button>
             ) : (
               payoutSummaryText && (
                 <div className="rounded-2xl border border-green-200 bg-green-50/70 px-4 py-3 flex items-center justify-between gap-3">

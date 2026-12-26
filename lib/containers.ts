@@ -15,7 +15,14 @@ export interface Container {
   refund_cents: number;
   source: "local" | "openfoodfacts" | "heuristic" | "user";
   confidence: "high" | "medium" | "low";
+  sizeKnown?: boolean;
+  categories?: string;
 }
+
+export type QldBarcodeEligibility = {
+  status: "eligible" | "ineligible" | "unverified";
+  reason?: string;
+};
 
 // ── Material classification from bag system ──
 
@@ -53,6 +60,7 @@ export function toBagMaterial(material: ContainerMaterial): "aluminium" | "pet" 
 export const LOCAL_DB: Container[] = [
   // ── Aluminium Cans ──
   // Coca-Cola range
+  { barcode: "9300675001113", name: "Coca-Cola 375ml", brand: "Coca-Cola", size_ml: 375, material: "aluminium", weight_g: 14, refund_cents: 8, source: "local", confidence: "high" },
   { barcode: "9300675024457", name: "Coca-Cola 375ml", brand: "Coca-Cola", size_ml: 375, material: "aluminium", weight_g: 14, refund_cents: 8, source: "local", confidence: "high" },
   { barcode: "9300675024464", name: "Coke Zero 375ml", brand: "Coca-Cola", size_ml: 375, material: "aluminium", weight_g: 14, refund_cents: 8, source: "local", confidence: "high" },
   { barcode: "9300675024471", name: "Sprite 375ml", brand: "Coca-Cola", size_ml: 375, material: "aluminium", weight_g: 14, refund_cents: 8, source: "local", confidence: "high" },
@@ -199,7 +207,8 @@ export async function lookupOpenFoodFacts(barcode: string): Promise<Container | 
 
     const name = p.productName || "Unknown Product";
     const qty = p.quantity || "";
-    const size_ml = parseSize(qty);
+    const parsedSize = parseSizeOrNull(qty);
+    const size_ml = parsedSize ?? 375;
     const material = classifyMaterialFromOFF({
       packaging_materials_tags: p.packagingMaterialsTags,
       packaging: p.packaging,
@@ -216,6 +225,8 @@ export async function lookupOpenFoodFacts(barcode: string): Promise<Container | 
       refund_cents: 8,
       source: "openfoodfacts",
       confidence: p.packagingMaterialsTags?.length > 0 ? "high" : "medium",
+      sizeKnown: parsedSize !== null,
+      categories: typeof p.categories === "string" ? p.categories : undefined,
     };
   } catch {
     // An abort lands here too, which is the point: a timeout is just another
@@ -260,14 +271,94 @@ export function classifyMaterialFromOFF(product: Record<string, unknown>): Conta
   return classifyByCategory(categories, 375);
 }
 
-function parseSize(qty: string): number {
-  const match = qty.match(/(\d+\.?\d*)\s*(ml|l|cl)/i);
-  if (!match) return 375;
+function parseSizeOrNull(qty: string): number | null {
+  const match = qty.match(/(\d+\.?\d*)\s*(ml|l|cl)\b/i);
+  if (!match) return null;
   const val = parseFloat(match[1]);
+  if (!Number.isFinite(val) || val <= 0) return null;
   const unit = match[2].toLowerCase();
   if (unit === "l") return Math.round(val * 1000);
   if (unit === "cl") return Math.round(val * 10);
   return Math.round(val);
+}
+
+const QLD_EXCLUDED_PRODUCT_REGEX =
+  /\b(?:cask|bladder|goon|cordial|syrup|vinegar|cooking\s+oil|olive\s+oil|canola\s+oil|sunflower\s+oil|vegetable\s+oil|sesame\s+oil|sauce|dressing|marinade|glaze|health\s+tonic|medicine|rose\s*water|rosewater|methylated|turpentine|detergent|shampoo|soap|bleach)\b|(?<!from\s)\bconcentrate\b/i;
+const MILK_PRODUCT_REGEX = /\b(?:milk|dairy)\b/i;
+const FLAVOURED_MILK_REGEX =
+  /\b(?:chocolate|choc|strawberry|iced\s*coffee|coffee|vanilla|banana|mocha|caramel|honeycomb|malt|flavoured|flavored|baileys|liqueur)\b/i;
+const JUICE_PRODUCT_REGEX = /\bjuice\b/i;
+// Under FSANZ Standard 2.6.1, "fruit drink" / "juice drink" and fruit nectars are <90% juice
+// (QLD eligible up to 3L), whereas "fruit juice" / "orange juice" / "sparkling apple juice" is >=90% juice (excluded >=1L in QLD).
+const JUICE_DRINK_REGEX = /\b(?:juice|fruit)\s+drinks?\b/i;
+const EXPLICIT_PURE_JUICE_REGEX =
+  /\b(?:100%|pure\s+(?:[a-z]+\s+)?juice|freshly\s+squeezed)\b/i;
+
+/**
+ * Assess QLD Containers for Change eligibility for a barcode lookup before
+ * promising an 8c sorting credit or bag stream on a signed-out preview.
+ */
+export function assessQldBarcodeEligibility(container: Container): QldBarcodeEligibility {
+  if (container.source === "local") {
+    return { status: "eligible" };
+  }
+  if (container.source === "heuristic" || container.confidence === "low") {
+    return {
+      status: "unverified",
+      reason: "Not in our QLD barcode database yet — sign in or snap a Photo AI scan to check eligibility & bag stream.",
+    };
+  }
+
+  const descriptor = `${container.name} ${container.brand} ${container.categories ?? ""}`;
+  // Strip "from concentrate" so eligible <1L juices reconstituted from concentrate aren't blocked.
+  const exclusionDescriptor = descriptor.replace(/\b(?:reconstituted\s+)?from\s+concentrate\b/gi, "");
+  if (QLD_EXCLUDED_PRODUCT_REGEX.test(exclusionDescriptor)) {
+    return {
+      status: "ineligible",
+      reason: "Excluded under QLD Containers for Change (cask wine, cordials, oils, sauces, and non-beverage products don't qualify).",
+    };
+  }
+
+  const sizeKnown = container.sizeKnown !== false;
+  if (sizeKnown && (container.size_ml < 150 || container.size_ml > 3000)) {
+    return {
+      status: "ineligible",
+      reason: "QLD Containers for Change only covers drink containers between 150mL and 3L.",
+    };
+  }
+
+  if (MILK_PRODUCT_REGEX.test(descriptor)) {
+    if (!FLAVOURED_MILK_REGEX.test(descriptor)) {
+      return {
+        status: "ineligible",
+        reason: "Plain milk containers aren't eligible under QLD Containers for Change.",
+      };
+    }
+    if (sizeKnown && container.size_ml >= 1000) {
+      return {
+        status: "ineligible",
+        reason: "Flavoured milk containers 1L or larger aren't eligible in QLD.",
+      };
+    }
+  }
+
+  if (JUICE_PRODUCT_REGEX.test(descriptor) && sizeKnown && container.size_ml >= 1000) {
+    if (!JUICE_DRINK_REGEX.test(descriptor) || EXPLICIT_PURE_JUICE_REGEX.test(descriptor)) {
+      return {
+        status: "ineligible",
+        reason: "Pure fruit & vegetable juice containers 1L or larger aren't eligible in QLD (fruit juice drinks under 90% juice are eligible).",
+      };
+    }
+  }
+
+  if (!sizeKnown) {
+    return {
+      status: "unverified",
+      reason: "Couldn't confirm container size (QLD requires 150mL–3L) — snap a Photo AI scan or sign in to check.",
+    };
+  }
+
+  return { status: "eligible" };
 }
 
 // ── Source 3: Category + size heuristic ──
@@ -290,8 +381,27 @@ function classifyByCategory(category: string, size_ml: number): ContainerMateria
   // Water → PET
   if (cat.includes("water")) return "pet";
 
-  // Wine/spirits → glass
-  if (cat.includes("wine") || cat.includes("spirit") || cat.includes("vodka") || cat.includes("whisky") || cat.includes("gin") || cat.includes("rum")) return "glass";
+  // Wine/spirits → glass (eligible in QLD Containers for Change since 1 Nov 2023, 150mL–3L)
+  if (
+    cat.includes("wine") ||
+    cat.includes("spirit") ||
+    cat.includes("vodka") ||
+    cat.includes("whisky") ||
+    cat.includes("whiskey") ||
+    cat.includes("bourbon") ||
+    cat.includes("scotch") ||
+    cat.includes("gin") ||
+    cat.includes("rum") ||
+    cat.includes("tequila") ||
+    cat.includes("champagne") ||
+    cat.includes("prosecco") ||
+    cat.includes("brandy") ||
+    cat.includes("liqueur") ||
+    cat.includes("shiraz") ||
+    cat.includes("chardonnay") ||
+    cat.includes("pinot") ||
+    cat.includes("sauvignon")
+  ) return "glass";
 
   // Juice in small sizes → liquid paperboard
   if ((cat.includes("juice") || cat.includes("popper") || cat.includes("milk")) && size_ml <= 350) return "liquid_paperboard";
@@ -333,5 +443,6 @@ export function createUnknownContainer(barcode: string): Container {
     refund_cents: 8,
     source: "heuristic",
     confidence: "low",
+    sizeKnown: false,
   };
 }

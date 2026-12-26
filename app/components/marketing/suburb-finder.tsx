@@ -6,7 +6,17 @@ import { useRouter } from "next/navigation";
 import { track } from "@/lib/analytics";
 import { BRISBANE_SUBURBS, wedgeSuburbs } from "@/lib/brisbane";
 
-const WEDGE_CHIPS = wedgeSuburbs().slice(0, 8);
+const PRIORITY_SLUGS = ["moorooka", "annerley", "tarragindi", "yeronga", "yeerongpilly", "fairfield", "greenslopes", "coorparoo"];
+const WEDGE_CHIPS = (() => {
+  const wedge = wedgeSuburbs();
+  const bySlug = new Map(wedge.map((s) => [s.slug, s]));
+  const ordered = PRIORITY_SLUGS.map((slug) => bySlug.get(slug)).filter((s): s is NonNullable<typeof s> => Boolean(s));
+  for (const s of wedge) {
+    if (ordered.length >= 8) break;
+    if (!ordered.some((o) => o.slug === s.slug)) ordered.push(s);
+  }
+  return ordered;
+})();
 
 export function SuburbFinder() {
   const inputId = useId();

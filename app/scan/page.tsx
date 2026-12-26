@@ -6,7 +6,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { Camera, RotateCcw, Check, Mail, ShieldCheck, ImagePlus, X, Home, ScanBarcode, Zap, ZapOff, Plus } from "lucide-react";
 import { track } from "@/lib/analytics";
 import { apiUrl, authHeaders, persistWaitlistFromUrl, readReferrerId, hasValidToken, clearAuth } from "@/lib/config";
-import { lookupContainerAsync } from "@/lib/containers";
+import { assessQldBarcodeEligibility, lookupContainerAsync } from "@/lib/containers";
 import { addScanApi, flushUnsyncedScans } from "@/lib/store-api";
 import { streamGuideForMaterial } from "@/lib/marketplace";
 import { PostScanSetup } from "@/app/components/shared/post-scan-setup";
@@ -39,6 +39,9 @@ function ScanPageContent() {
   // A 413 described as a connection problem sends them to retry a request that
   // fails identically every time.
   const [apiStatus, setApiStatus] = useState<number | null>(null);
+  // True only when the server explicitly refused a confirm/scan (e.g. daily limit or
+  // geofence), distinct from a network drop where apiStatus is also null.
+  const [confirmRefusal, setConfirmRefusal] = useState(false);
 
   // Auth
   const [email, setEmail] = useState("");
@@ -56,6 +59,7 @@ function ScanPageContent() {
   const streamRef = useRef<MediaStream | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraDenied, setCameraDenied] = useState(false);
+  const [cameraUnavailable, setCameraUnavailable] = useState(false);
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [shutterFlash, setShutterFlash] = useState(false);
@@ -92,7 +96,17 @@ function ScanPageContent() {
   const [manualBarcode, setManualBarcode] = useState("");
   const [barcodeBusy, setBarcodeBusy] = useState(false);
   const [barcodeError, setBarcodeError] = useState("");
+  const [pendingBarcodePreview, setPendingBarcodePreview] = useState<{
+    barcode: string;
+    name: string;
+    status: "eligible" | "ineligible" | "unverified";
+    reason?: string;
+    bagName?: string;
+    shortLabel?: string;
+    codePrefix?: string;
+  } | null>(null);
   const barcodeLockRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Parallel pre-auth AI classification: kicks off while the user fetches their 6-digit OTP
   type PreScanPayload = {
@@ -169,8 +183,53 @@ function ScanPageContent() {
     track("scan_captured");
 
     if (!hasValidToken()) {
-      try { sessionStorage.setItem(PENDING_BARCODE_KEY, cleaned); } catch { /* ignore */ }
-      try { localStorage.setItem(PENDING_BARCODE_KEY, cleaned); } catch { /* ignore */ }
+      let shouldQueueBarcode = true;
+      try {
+        const found = await lookupContainerAsync(cleaned);
+        const eligibility = assessQldBarcodeEligibility(found);
+        if (eligibility.status === "eligible") {
+          const guide = streamGuideForMaterial(found.material, found.name);
+          setPendingBarcodePreview({
+            barcode: cleaned,
+            name: found.name,
+            status: "eligible",
+            bagName: guide.bagName,
+            shortLabel: guide.shortLabel,
+            codePrefix: guide.codePrefix,
+          });
+        } else if (eligibility.status === "ineligible") {
+          shouldQueueBarcode = false;
+          setPendingBarcodePreview({
+            barcode: cleaned,
+            name: found.name,
+            status: "ineligible",
+            reason: eligibility.reason,
+          });
+        } else {
+          setPendingBarcodePreview({
+            barcode: cleaned,
+            name: found.source === "heuristic" ? `Barcode ${cleaned}` : found.name,
+            status: "unverified",
+            reason: eligibility.reason,
+          });
+        }
+      } catch {
+        setPendingBarcodePreview({
+          barcode: cleaned,
+          name: `Barcode ${cleaned}`,
+          status: "unverified",
+          reason: "Couldn't look up that barcode right now — sign in to save or snap a Photo AI scan to check eligibility & bag stream.",
+        });
+      }
+      try {
+        if (shouldQueueBarcode) {
+          sessionStorage.setItem(PENDING_BARCODE_KEY, cleaned);
+          localStorage.setItem(PENDING_BARCODE_KEY, cleaned);
+        } else {
+          sessionStorage.removeItem(PENDING_BARCODE_KEY);
+          localStorage.removeItem(PENDING_BARCODE_KEY);
+        }
+      } catch { /* ignore */ }
       stopCamera();
       setBarcodeBusy(false);
       barcodeLockRef.current = false;
@@ -183,6 +242,20 @@ function ScanPageContent() {
     if (!binCode) {
       try {
         const found = await lookupContainerAsync(cleaned);
+        const eligibility = assessQldBarcodeEligibility(found);
+        if (eligibility.status === "ineligible") {
+          try {
+            sessionStorage.removeItem(PENDING_BARCODE_KEY);
+            localStorage.removeItem(PENDING_BARCODE_KEY);
+          } catch { /* ignore */ }
+          flashBatchToast({
+            title: `Excluded in QLD · ${found.name}`,
+            subtitle: eligibility.reason || "Not eligible under QLD Containers for Change.",
+            refused: true,
+          });
+          setManualBarcode("");
+          return;
+        }
         const guide = streamGuideForMaterial(found.material, found.name);
         const saved = await addScanApi(cleaned, found.name, guide.stream);
         try {
@@ -224,7 +297,28 @@ function ScanPageContent() {
     try {
       stopCamera();
       const found = await lookupContainerAsync(cleaned);
+      const eligibility = assessQldBarcodeEligibility(found);
       const guide = streamGuideForMaterial(found.material, found.name);
+      if (eligibility.status === "ineligible") {
+        setResults([{
+          name: found.name,
+          material: guide.stream,
+          count: 1,
+          eligible: false,
+          barcode: cleaned,
+        }]);
+        setScanToken(null);
+        setQuotedCents(0);
+        setApiError(false);
+        setConfirmRefusal(false);
+        setAiMessage(eligibility.reason || "This container isn't eligible under QLD Containers for Change.");
+        try {
+          sessionStorage.removeItem(PENDING_BARCODE_KEY);
+          localStorage.removeItem(PENDING_BARCODE_KEY);
+        } catch { /* ignore */ }
+        setStep("results");
+        return;
+      }
       setResults([{
         name: `${found.name} (${guide.bagName} · GSB-${guide.codePrefix})`,
         material: guide.stream,
@@ -235,6 +329,7 @@ function ScanPageContent() {
       setScanToken(null);
       setQuotedCents(8);
       setApiError(false);
+      setConfirmRefusal(false);
       setAiMessage(`Barcode ${cleaned} matched — place into your ${guide.bagName} (${guide.label}).`);
       try {
         sessionStorage.removeItem(PENDING_BARCODE_KEY);
@@ -465,6 +560,7 @@ function ScanPageContent() {
             setQuotedCents(preData.totalCents);
             setApiError(false);
             setApiStatus(null);
+            setConfirmRefusal(false);
             try {
               sessionStorage.removeItem(PENDING_CAPTURE_KEY);
               sessionStorage.removeItem(PENDING_EMAIL_KEY);
@@ -485,6 +581,11 @@ function ScanPageContent() {
   const startCamera = useCallback(async () => {
     setCameraReady(false);
     setCameraDenied(false);
+    setCameraUnavailable(false);
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setCameraUnavailable(true);
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
@@ -510,6 +611,10 @@ function ScanPageContent() {
         });
         await videoRef.current.play();
         setCameraReady(true);
+        setCameraUnavailable(false);
+      } else {
+        stream.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
       }
     } catch (err: unknown) {
       const name = err instanceof Error ? err.name : "";
@@ -518,6 +623,7 @@ function ScanPageContent() {
       }
       track("camera_denied");
       setCameraReady(false);
+      setCameraUnavailable(true);
     }
   }, []);
 
@@ -665,6 +771,8 @@ function ScanPageContent() {
     setStep("analyzing");
     setApiError(false);
     setApiStatus(null);
+    setConfirmRefusal(false);
+    setAiMessage("");
     try {
       const res = await fetch(apiUrl("/api/scan/photo"), {
         method: "POST",
@@ -716,6 +824,7 @@ function ScanPageContent() {
     try {
       const saved = await addScanApi(first.barcode!, first.name, first.material);
       if (saved.refused) {
+        setConfirmRefusal(true);
         setApiError(true);
         setAiMessage("Daily scan limit reached — try again tomorrow.");
         setStep("results");
@@ -767,7 +876,9 @@ function ScanPageContent() {
         }
         // Surface geofence / verification failures instead of silently "done".
         const data = await res.json().catch(() => ({}));
+        setConfirmRefusal(true);
         setApiError(true);
+        setApiStatus(res.status);
         setAiMessage(data.error || "Couldn't confirm this deposit. Please try again at the bin.");
         setStep("results");
         return;
@@ -781,7 +892,9 @@ function ScanPageContent() {
       trackScanCredited();
       setStep("done");
     } catch {
+      setConfirmRefusal(false);
       setApiError(true);
+      setApiStatus(null);
       setAiMessage("Network connection dropped before confirmation could complete. Please tap Done to try again.");
       setStep("results");
     } finally {
@@ -817,7 +930,9 @@ function ScanPageContent() {
           return;
         }
         const data = await res.json().catch(() => ({}));
+        setConfirmRefusal(true);
         setApiError(true);
+        setApiStatus(res.status);
         setAiMessage(data.error || "Couldn't confirm this scan. Please tap Done or try again.");
         setStep("results");
         return;
@@ -846,10 +961,13 @@ function ScanPageContent() {
       setConfirmedCents(null);
       setCapturedImage(null);
       setApiError(false);
+      setConfirmRefusal(false);
       setCameraReady(false);
       setStep("camera");
     } catch {
+      setConfirmRefusal(false);
       setApiError(true);
+      setApiStatus(null);
       setAiMessage("Network connection dropped before confirmation could complete. Please try again.");
       setStep("results");
     } finally {
@@ -865,6 +983,7 @@ function ScanPageContent() {
     setQuotedCents(null);
     setConfirmedCents(null);
     setApiError(false);
+    setConfirmRefusal(false);
     setCameraReady(false);
     setStep("camera");
   }
@@ -880,9 +999,48 @@ function ScanPageContent() {
     <Center>
       <IconBubble><Mail className="w-7 h-7 text-emerald-100" /></IconBubble>
       <h1 className="text-xl font-display font-extrabold text-white glass-text-shadow mb-1">Nice — where should we keep it?</h1>
-      <p className="text-white/80 text-[13px] mb-6 leading-relaxed">
-        Your photo is ready. Enter your email to save your 8¢ sorting credit — next we&apos;ll ask where to collect and pay you.
-      </p>
+      {pendingBarcodePreview ? (
+        <>
+          <div className="rounded-2xl liquid-glass-light text-slate-900 p-3.5 text-left mb-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[14px] font-bold text-slate-950 truncate">{pendingBarcodePreview.name}</p>
+              {pendingBarcodePreview.status === "eligible" ? (
+                <span className="rounded-full bg-emerald-100 text-emerald-900 px-2.5 py-0.5 text-[11px] font-extrabold shrink-0">
+                  +8¢
+                </span>
+              ) : pendingBarcodePreview.status === "ineligible" ? (
+                <span className="rounded-full bg-amber-100 text-amber-900 px-2.5 py-0.5 text-[11px] font-extrabold shrink-0">
+                  Excluded in QLD
+                </span>
+              ) : (
+                <span className="rounded-full bg-slate-200 text-slate-800 px-2.5 py-0.5 text-[11px] font-extrabold shrink-0">
+                  Check on save
+                </span>
+              )}
+            </div>
+            {pendingBarcodePreview.status === "eligible" && pendingBarcodePreview.bagName ? (
+              <p className="text-[12px] text-slate-600 mt-1">
+                Put in <strong>{pendingBarcodePreview.bagName}</strong> &middot; {pendingBarcodePreview.shortLabel} (GSB-{pendingBarcodePreview.codePrefix})
+              </p>
+            ) : (
+              <p className="text-[12px] text-slate-600 mt-1 leading-snug">
+                {pendingBarcodePreview.reason}
+              </p>
+            )}
+          </div>
+          <p className="text-white/85 text-[13px] mb-5 leading-relaxed">
+            {pendingBarcodePreview.status === "eligible"
+              ? "Your barcode scan is ready. Enter your email to bank your 8¢ sorting credit — next we'll ask where to collect."
+              : pendingBarcodePreview.status === "ineligible"
+              ? "This item doesn't qualify for a QLD 8¢ credit. Tap Back to scanner for another item, or sign in to start tracking eligible bags."
+              : "Enter your email to sign in and save, or go back and snap a quick Photo AI scan to check eligibility & bag colour."}
+          </p>
+        </>
+      ) : (
+        <p className="text-white/85 text-[13px] mb-6 leading-relaxed">
+          Your photo is ready. Enter your email to save your 8¢ sorting credit — next we&apos;ll ask where to collect and pay you.
+        </p>
+      )}
       <input type="email" aria-label="Email address" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com"
         onFocus={(e) => setTimeout(() => e.target.scrollIntoView({ behavior: "smooth", block: "center" }), 300)}
         className="w-full bg-white/95 border border-white/70 rounded-xl px-4 py-3.5 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/50 focus:border-emerald-400 mb-3" autoFocus />
@@ -890,6 +1048,22 @@ function ScanPageContent() {
       <GreenButton onClick={sendOtp} disabled={authLoading || !email.includes("@")}>
         {authLoading ? "Sending..." : "Continue"}
       </GreenButton>
+      <button
+        type="button"
+        onClick={() => {
+          setPendingBarcodePreview(null);
+          setAuthError("");
+          try {
+            sessionStorage.removeItem(PENDING_CAPTURE_KEY);
+            sessionStorage.removeItem(PENDING_BARCODE_KEY);
+            localStorage.removeItem(PENDING_BARCODE_KEY);
+          } catch { /* ignore */ }
+          setStep("camera");
+        }}
+        className="w-full min-h-[44px] mt-2 text-white/85 hover:text-white text-[13px] font-semibold py-2"
+      >
+        Back to scanner
+      </button>
     </Center>
   );
 
@@ -1020,9 +1194,11 @@ function ScanPageContent() {
   // Results — Apple Liquid Glass sheet over sunlit veranda backdrop
   if (step === "results") {
     const eligible = results.filter((r) => r.eligible);
+    const ineligible = results.filter((r) => !r.eligible);
     const total = eligible.reduce((s, r) => s + r.count, 0);
     const displayCents = quotedCents ?? total * 8;
     const isBonusRate = total > 0 && displayCents > total * 8;
+    const isServerRefusal = apiError && confirmRefusal && Boolean(aiMessage);
 
     return (
       <div className="fixed inset-0 flex flex-col z-50 text-white overflow-hidden" style={{ paddingTop: "env(safe-area-inset-top,0)", paddingBottom: "env(safe-area-inset-bottom,0)" }}>
@@ -1031,7 +1207,7 @@ function ScanPageContent() {
           <div className="rounded-[24px] liquid-glass px-5 py-4 mb-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-[19px] font-display font-extrabold text-white glass-text-shadow">
-                {apiError ? "Connection error" : total > 0 ? `Sort ${total} container${total !== 1 ? "s" : ""}` : "No containers found"}
+                {isServerRefusal ? "Couldn't confirm scan" : apiError ? "Connection error" : total > 0 ? `Sort ${total} container${total !== 1 ? "s" : ""}` : "No eligible containers"}
               </h2>
               {sessionBatch.count > 0 && (
                 <span className="rounded-full bg-emerald-400/25 border border-emerald-200/45 px-2.5 py-0.5 text-[11px] font-bold text-emerald-100 tabular-nums shrink-0">
@@ -1041,11 +1217,13 @@ function ScanPageContent() {
             </div>
             {apiError && (
               <div className="mt-2">
-                <p className="text-red-200 text-[12px] font-medium">{scanErrorMessage(apiStatus)}</p>
+                <p className="text-red-200 text-[12px] font-medium">
+                  {isServerRefusal ? aiMessage : (aiMessage || scanErrorMessage(apiStatus))}
+                </p>
                 {!bin && (
                   <button
                     type="button"
-                    onClick={() => { setApiError(false); setScanMode("barcode"); setStep("camera"); }}
+                    onClick={() => { setApiError(false); setConfirmRefusal(false); setScanMode("barcode"); setStep("camera"); }}
                     className="mt-2 inline-flex items-center gap-1.5 text-[12px] font-bold text-slate-950 bg-white/95 rounded-full px-3.5 py-2 shadow-sm"
                   >
                     <ScanBarcode className="w-3.5 h-3.5 text-emerald-700" /> Switch to Barcode / Offline Scan instead
@@ -1057,11 +1235,13 @@ function ScanPageContent() {
           </div>
 
           <div className="flex-1 overflow-y-auto space-y-2.5 pb-3">
-            {eligible.length === 0 && !apiError && (
-              <div className="rounded-[26px] liquid-glass text-center py-12 px-6">
+            {eligible.length === 0 && ineligible.length === 0 && !apiError && (
+              <div className="rounded-[26px] liquid-glass text-center py-10 px-6">
                 <Camera className="w-12 h-12 text-white/60 mx-auto mb-3" />
                 <p className="text-white text-[15px] font-semibold mb-1.5">{aiMessage || "No containers detected"}</p>
-                {!aiMessage && <p className="text-white/75 text-[13px]">Try a clearer photo with better lighting or toggle the flashlight.</p>}
+                <p className="text-white/80 text-[12px] leading-relaxed">
+                  QLD eligible (150mL–3L): drink cans, plastic bottles, poppers (&lt;1L), and glass beer, wine &amp; spirit bottles. Plain milk and cask wine are excluded.
+                </p>
               </div>
             )}
 
@@ -1092,6 +1272,23 @@ function ScanPageContent() {
                   </p>
                 </div>
               </>
+            )}
+
+            {ineligible.length > 0 && (
+              <div className="rounded-[22px] liquid-glass p-3.5 space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-amber-200">
+                  Not eligible under QLD Containers for Change
+                </p>
+                {ineligible.map((item, i) => (
+                  <div key={i} className="flex items-center justify-between gap-2 text-[13px] text-white/85">
+                    <span className="truncate">{item.name}</span>
+                    <span className="text-[11px] text-white/65 shrink-0">&times;{item.count} · excluded</span>
+                  </div>
+                ))}
+                <p className="text-[11px] text-white/75 leading-snug">
+                  Plain milk, 1L+ juice/flavoured milk, wine casks, cordials, and containers under 150mL or over 3L are excluded in QLD. Glass wine &amp; spirit bottles (150mL–3L) are eligible.
+                </p>
+              </div>
             )}
           </div>
 
@@ -1269,15 +1466,66 @@ function ScanPageContent() {
         </div>
       )}
 
-      {/* Spacer pushing barcode tray + session bar + bottom controls cleanly to the bottom */}
-      <div className="flex-1" />
+      {/* Desktop & camera-unavailable fallback guidance card (only once camera fails/unavailable, never while starting) */}
+      <div className="relative z-20 flex-1 flex items-center justify-center px-4">
+        {!cameraReady && !cameraUnavailable && (
+          <div className="inline-flex items-center gap-2 rounded-full liquid-glass-pill px-4 py-2 text-[12px] font-semibold text-white/90">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            Starting camera…
+          </div>
+        )}
+        {!cameraReady && cameraUnavailable && (
+          <div className="w-full max-w-md rounded-[26px] liquid-glass p-5 text-center text-white space-y-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-400/25 border border-emerald-200/45 flex items-center justify-center mx-auto">
+              <Camera className="w-6 h-6 text-emerald-200" />
+            </div>
+            <div>
+              <h1 className="text-[18px] font-display font-extrabold text-white glass-text-shadow">
+                {cameraDenied ? "Camera blocked — upload or type barcode" : "Scan a container · earn 8¢"}
+              </h1>
+              <p className="text-[12px] text-white/85 mt-1 leading-relaxed">
+                {scanMode === "barcode"
+                  ? "Enter an 8–14 digit drink barcode below for instant bag sorting, or upload a container photo."
+                  : "Upload a photo of your cans or bottles, or switch to Barcode mode to type a barcode directly."}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="min-h-[44px] px-4 py-2.5 rounded-full bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-[13px] inline-flex items-center gap-1.5 shadow-sm"
+              >
+                <ImagePlus className="w-4 h-4" /> Take or upload photo
+              </button>
+              {!bin && scanMode !== "barcode" && (
+                <button
+                  type="button"
+                  onClick={() => { setScanMode("barcode"); setBarcodeError(""); }}
+                  className="min-h-[44px] px-4 py-2.5 rounded-full liquid-glass-pill text-white hover:bg-white/25 font-bold text-[13px] inline-flex items-center gap-1.5"
+                >
+                  <ScanBarcode className="w-4 h-4" /> Type a barcode
+                </button>
+              )}
+            </div>
+            <div className="rounded-2xl bg-slate-950/45 border border-white/15 px-3.5 py-2.5 text-left text-[11px] text-white/85 space-y-1">
+              <p className="font-bold text-emerald-200">QLD eligible (150mL–3L · 4 home bags):</p>
+              <p>
+                <strong>Blue (ALU):</strong> drink cans · <strong>Teal (CLR):</strong> clear plastic ·{" "}
+                <strong>Amber (COL):</strong> coloured plastic &amp; poppers (&lt;1L) ·{" "}
+                <strong>Green (GLS):</strong> beer, cider, <strong>wine &amp; spirit glass bottles</strong> (eligible in QLD since Nov 2023).
+              </p>
+              <p className="text-white/65">Excluded: plain milk, 1L+ juice/flavoured milk, cask wine, cordials, &lt;150mL minis.</p>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Rapid Barcode Manual Input Drawer */}
       {scanMode === "barcode" && (
         <div className="relative z-20 px-4 mb-3 max-w-md w-full mx-auto">
           <div className="liquid-glass-dock rounded-2xl p-3.5 text-white">
             <p className="text-[12px] font-semibold mb-2 text-white/90">
-              Aim at barcode — or enter 8–13 digits (rapid batch &amp; offline ready):
+              Aim at barcode — or enter 8–14 digits (try 9300675001113 for Coca-Cola 375mL):
             </p>
             <form
               onSubmit={(e) => { e.preventDefault(); void processBarcode(manualBarcode); }}
@@ -1289,14 +1537,14 @@ function ScanPageContent() {
                 aria-label="Container barcode number"
                 value={manualBarcode}
                 onChange={(e) => setManualBarcode(e.target.value.replace(/\D/g, ""))}
-                placeholder="e.g. 9300675024235"
+                placeholder="e.g. 9300675001113"
                 maxLength={14}
                 className="flex-1 min-h-[44px] bg-white/95 border border-white/80 rounded-xl px-3.5 py-2.5 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400"
               />
               <button
                 type="submit"
                 disabled={barcodeBusy || manualBarcode.length < 8}
-                className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-extrabold px-4 py-2.5 rounded-xl text-[14px] min-h-[44px]"
+                className="bg-emerald-400 hover:bg-emerald-300 disabled:bg-white/25 disabled:text-white/75 text-slate-950 font-extrabold px-4 py-2.5 rounded-xl text-[14px] min-h-[44px]"
               >
                 {barcodeBusy ? "..." : "Add"}
               </button>
@@ -1343,7 +1591,7 @@ function ScanPageContent() {
             style={{ touchAction: "manipulation" }}
           >
             <ImagePlus className={`${!cameraReady ? "w-8 h-8 text-slate-950" : "w-5 h-5 text-white"}`} />
-            <input type="file" accept="image/*" capture={cameraReady ? undefined : "environment"} className="hidden" onChange={handleFileCapture} />
+            <input ref={fileInputRef} type="file" accept="image/*" capture={cameraReady ? undefined : "environment"} className="hidden" onChange={handleFileCapture} />
           </label>
 
           {/* Apple-style tactile shutter ring when camera is live */}
@@ -1375,16 +1623,18 @@ function ScanPageContent() {
         </div>
 
         {/* Mode-aware concise camera status */}
-        <p className="text-white/80 text-[12px] font-medium text-center pb-1 px-4 glass-text-shadow">
+        <p className="text-white/85 text-[12px] font-medium text-center pb-1 px-4 glass-text-shadow">
           {scanMode === "barcode"
             ? cameraReady
               ? "Aim at a container barcode — rapid scans bank automatically"
-              : "Type the barcode above, or tap the green button for a photo"
+              : "Type the barcode above, or tap the photo button below"
             : cameraDenied
-            ? "Camera blocked — tap the green button to use your photo gallery"
+            ? "Camera blocked — tap the photo button below to upload from gallery"
             : cameraReady
-            ? "Tap the shutter to capture, or switch to Barcode for rapid batching"
-            : "Tap the green button to take a photo"}
+            ? "Tap the white shutter to capture — glass wine & spirit bottles count in QLD"
+            : cameraUnavailable
+            ? "Tap the photo button below to take or upload a container photo"
+            : "Starting camera — or tap the photo button below to upload"}
         </p>
       </div>
     </div>

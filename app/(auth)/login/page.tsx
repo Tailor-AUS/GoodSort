@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import { apiUrl, persistWaitlistFromUrl } from "@/lib/config";
+import { apiUrl, persistNextPathFromUrl, persistWaitlistFromUrl, sanitizeNextPath } from "@/lib/config";
 import { track } from "@/lib/analytics";
 import { Logo } from "@/app/components/shared/logo";
 import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
@@ -38,10 +38,12 @@ export default function LoginPage() {
 
       const data = await res.json().catch(() => ({}));
       track("otp_sent");
+      persistNextPathFromUrl();
       sessionStorage.setItem("goodsort_verify_email", email.trim());
       if (typeof data.devCode === "string") sessionStorage.setItem("goodsort_dev_otp", data.devCode);
       else sessionStorage.removeItem("goodsort_dev_otp");
-      router.push("/verify");
+      const next = sanitizeNextPath(new URLSearchParams(window.location.search).get("next"));
+      router.push(next ? `/verify?next=${encodeURIComponent(next)}` : "/verify");
     } catch {
       setError("Something went wrong. Please try again.");
       setLoading(false);

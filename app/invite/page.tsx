@@ -12,6 +12,8 @@ import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
 
 export default function InvitePage() {
   const router = useRouter();
+  const [signedOutPreview, setSignedOutPreview] = useState(false);
+  const [needsAddress, setNeedsAddress] = useState(false);
   const [suburb, setSuburb] = useState<string | null>(null);
   const [binDay, setBinDay] = useState<number | null>(null);
   const [growth, setGrowth] = useState<GrowthSuburb | null>(null);
@@ -36,7 +38,7 @@ export default function InvitePage() {
         const meRes = await fetch(apiUrl("/api/profiles/me/payout"), { headers: authHeaders() }).catch(() => null);
         if (meRes?.status === 401) {
           clearAuth();
-          router.replace("/login");
+          router.replace("/login?next=/invite");
           return;
         }
         const me = meRes && meRes.ok ? await meRes.json().catch(() => null) : null;
@@ -47,7 +49,13 @@ export default function InvitePage() {
         }
       }
       if (!hhId) {
-        router.replace(hasValidToken() ? "/onboard" : "/login");
+        if (hasValidToken()) {
+          // Signed-in members without a saved street still have a personal referral link
+          // via their profileId — keep them on /invite instead of bouncing away to /onboard.
+          setNeedsAddress(true);
+          return;
+        }
+        setSignedOutPreview(true);
         return;
       }
       try {
@@ -57,12 +65,12 @@ export default function InvitePage() {
         ]);
         if (hhRes.status === 401) {
           clearAuth();
-          router.replace("/login");
+          router.replace("/login?next=/invite");
           return;
         }
         const hh = hhRes.ok ? await hhRes.json().catch(() => null) : null;
         if (residentialNeedsStreet(hh)) {
-          router.replace("/onboard");
+          setNeedsAddress(true);
           return;
         }
         if (hh?.suburb) setSuburb(hh.suburb);
@@ -89,6 +97,51 @@ export default function InvitePage() {
     live: dayLive,
   });
 
+  if (signedOutPreview) {
+    return (
+      <div className="relative min-h-dvh overflow-x-clip flex flex-col items-center justify-center px-5 py-8 text-white">
+        <GlassBackdrop />
+        <div className="relative z-10 w-full max-w-sm">
+          <div className="flex items-center justify-between mb-5">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 min-h-[44px] rounded-full liquid-glass-pill px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-white/25"
+            >
+              <ArrowLeft className="w-4 h-4" /> Home
+            </Link>
+            <Link href="/" aria-label="The Good Sort home">
+              <Logo size="sm" dark />
+            </Link>
+          </div>
+
+          <div className="rounded-[28px] liquid-glass p-6 text-center">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-400/25 border border-emerald-200/50 flex items-center justify-center mx-auto mb-4 shadow-inner">
+              <Users className="w-7 h-7 text-emerald-100" />
+            </div>
+            <h1 className="text-2xl font-display font-extrabold text-white glass-text-shadow mb-2">
+              Invite neighbours, unlock your suburb
+            </h1>
+            <p className="text-[14px] text-white/90 leading-relaxed mb-5">
+              1,000 scanned containers across your Brisbane suburb unlocks a local kerbside pickup run. Share your personal link to earn <strong>+100 Good Sort Points</strong> when a neighbour joins plus <strong>+1 point</strong> on every container they sort.
+            </p>
+            <Link
+              href="/login?next=/invite"
+              className="w-full min-h-[48px] rounded-xl bg-gradient-to-b from-emerald-500 to-emerald-600 text-white font-extrabold text-[15px] shadow-lg shadow-emerald-950/30 flex items-center justify-center mb-3"
+            >
+              Sign in for your personal link
+            </Link>
+            <Link
+              href="/flyer"
+              className="flex items-center justify-center min-h-[44px] rounded-full liquid-glass-pill px-4 py-2 text-[13px] font-semibold text-white hover:bg-white/25"
+            >
+              Print Home Sorting Guide &amp; Street Flyer →
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="relative min-h-dvh overflow-x-clip flex flex-col items-center justify-center px-5 py-8 text-white">
       <GlassBackdrop />
@@ -108,12 +161,16 @@ export default function InvitePage() {
             <Users className="w-7 h-7 text-emerald-100" />
           </div>
           <h1 className="text-2xl font-display font-extrabold text-white glass-text-shadow text-center mb-2">
-            {building
+            {needsAddress
+              ? "Share your personal link"
+              : building
               ? (dayLive ? `${titleSuburb(suburb ?? "")} volume can unlock` : "Invite houses to scan")
               : (dayLive ? `${titleSuburb(suburb ?? "")} can unlock` : "Build suburb volume")}
           </h1>
           <p className="text-[14px] text-white/85 text-center leading-relaxed mb-6">
-            {building
+            {needsAddress
+              ? "Your personal referral link is ready. Share it with Brisbane neighbours to earn +100 Good Sort Points when they join plus +1 point on every container they sort."
+              : building
               ? (dayLive
                 ? "Street volume has hit a driver trip. Common-area pickups are still phase 2. Invite more houses to scan so the first trip is full."
                 : `${waiting} house${waiting === 1 ? "" : "s"} scanning near ${suburb ? titleSuburb(suburb) : "your suburb"}. You do not count toward suburb volume.`)
@@ -124,6 +181,14 @@ export default function InvitePage() {
           <div className="mb-3">
             <InviteActions url={inviteUrl} message={message} />
           </div>
+          {needsAddress && (
+            <Link
+              href="/onboard"
+              className="mb-3 flex items-center justify-center min-h-[44px] rounded-xl bg-emerald-500/30 border border-emerald-200/50 px-4 py-2 text-center text-[13px] font-bold text-white hover:bg-emerald-500/45"
+            >
+              Add your Brisbane pickup address →
+            </Link>
+          )}
           {network && (
             <div className="mb-4 rounded-2xl liquid-glass-emerald px-3.5 py-2.5 text-center text-[12px] font-semibold text-white">
               Your neighbour network: {network.sortersCount} sorter{network.sortersCount === 1 ? "" : "s"} · {network.referredContainers} container{network.referredContainers === 1 ? "" : "s"} ·{" "}

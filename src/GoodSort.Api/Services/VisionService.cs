@@ -129,7 +129,7 @@ public class VisionService
                 Eligible = tvResponse.Cds?.Eligible ?? false,
                 Confidence = tvResponse.Classification.Confidence,
                 Barcode = tvResponse.Barcode?.Value,
-            });
+            }, tvResponse.Classification.ContainerType);
 
             var msg = container.Eligible
                 ? $"Found a {container.Name} 🎉"
@@ -169,7 +169,10 @@ public class VisionService
         return trimmed.Length <= 200 ? trimmed : trimmed[..200];
     }
 
-    public static IdentifiedContainer NormalizeContainer(IdentifiedContainer c)
+    public static IdentifiedContainer NormalizeContainer(IdentifiedContainer c) =>
+        NormalizeContainer(c, containerType: null);
+
+    public static IdentifiedContainer NormalizeContainer(IdentifiedContainer c, string? containerType)
     {
         c.Name = NormalizeContainerName(c.Name);
         c.Material = MapMaterial(c.Material);
@@ -178,7 +181,113 @@ public class VisionService
             c.Confidence = 0;
         if (!string.IsNullOrEmpty(c.Barcode))
             c.Barcode = Truncate(c.Barcode.Trim(), 64);
+        ApplyQldEligibilityRules(c, containerType);
         return c;
+    }
+
+    // QLD Containers for Change expanded on 1 November 2023 to include glass wine
+    // and pure spirit bottles between 150mL and 3L. Upstream classifiers trained on
+    // older national/NSW/VIC rules still emit Eligible=false for these bottles
+    // (Tailor-AUS/GoodSort#1). Promote verified 150mL–3L glass wine/spirit bottles
+    // deterministically while keeping casks, miniatures (<150mL), >3L containers,
+    // cooking vinegars/sauces, and drinking glassware ineligible.
+    private static readonly Regex QldWineSpiritRegex = new(
+        @"\b(?:wine|shiraz|cabernet|merlot|pinot|chardonnay|sauvignon|riesling|semillon|prosecco|champagne|sparkling\s+(?:wine|shiraz|ros[eé]|brut|cuv[eé]e|pinot|chardonnay|moscato|prosecco|vintage)|ros[eé]|moscato|grenache|tempranillo|malbec|sangiovese|verdelho|viognier|cava|vermouth|fortified\s+wine|tawny|muscat|whisky|whiskey|bourbon|scotch|vodka|gin|rum|tequila|mezcal|brandy|cognac|liqueur|spirits?|aperol|campari|baileys|kahlua|cointreau|sake|soju)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex UnambiguousWineSpiritRegex = new(
+        @"\b(?:wine|shiraz|cabernet|merlot|pinot|chardonnay|sauvignon|riesling|semillon|prosecco|champagne|sparkling\s+(?:wine|shiraz|ros[eé]|brut|cuv[eé]e|pinot|chardonnay|moscato|prosecco|vintage)|rosé|moscato|grenache|tempranillo|malbec|sangiovese|verdelho|viognier|cava|vermouth|fortified\s+wine|tawny|muscat|whisky|whiskey|bourbon|scotch|vodka|gin|rum|tequila|mezcal|brandy|cognac|liqueur|spirits?|aperol|campari|baileys|kahlua|cointreau|sake|soju)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex NonWineRoseContextRegex = new(
+        @"\b(?:water|tea|lemonade|soda|drink|juice|milk|nectar|tonic|botanical|floral|petal|facial|skin|mist|toner|serum|lotion|cleanser|hydrosol|hydrolat)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex NonEligibleWineSpiritContextRegex = new(
+        @"\b(?:cask|bladder|goon|sachet|pouch|box|bag|vinegar|cooking|sauce|oil|syrup|cordial|essence|extract|glaze|marinade|jam|jelly|glassware|tumbler|goblet|flute|decanter|carafe|rose\s*water|rosewater|rose\s*hip|rosehip|flower\s+water|micellar\s+water|methylated|mineral\s+spirits?|white\s+spirits?|turpentine|solvent|paint|thinner|cleaner|detergent|perfume|cologne|medicine|health\s+tonic|toner|serum|lotion|cleanser|plain\s+milk|full\s+cream\s+milk|skim\s+milk|oat\s+milk|soy\s+milk|almond\s+milk|fruit\s+juice|apple\s+juice|orange\s+juice|grape\s+juice|100%\s+juice)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex DrinkingGlassRegex = new(
+        @"\b(?:wine|champagne|cocktail|whisky|whiskey|martini|shot|gin|spirit)\s+glass(?:es)?\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex MiniatureBottleRegex = new(
+        @"\b(?:mini|miniature|nip|sample|shooter)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex VolumeRegex = new(
+        @"\b(\d+(?:\.\d+)?)\s*(ml|cl|litres?|liters?|l)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex ContradictoryIneligibleMessageRegex = new(
+        @"\b(?:not\s+(?:cds\s+)?eligible|ineligible|aren['’]t\s+eligible|isn['’]t\s+eligible|no\s+eligible|not\s+included|not\s+accepted|excluded|doesn['’]t\s+qualify|don['’]t\s+qualify|do\s+not\s+qualify|neither\b[^.]{0,80}\beligible)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    public static bool TryExtractVolumeMl(string? text, out double volumeMl)
+    {
+        volumeMl = 0;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        foreach (Match match in VolumeRegex.Matches(text))
+        {
+            if (!double.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var val))
+                continue;
+            var unit = match.Groups[2].Value.ToLowerInvariant();
+            // Avoid mistaking a vintage year followed by an initial (e.g. "2024 L.") for 2,024 litres.
+            if (unit == "l" && val > 50)
+                continue;
+            var ml = unit switch
+            {
+                "ml" => val,
+                "cl" => val * 10.0,
+                _ => val * 1000.0,
+            };
+            if (double.IsFinite(ml) && ml > 0)
+            {
+                volumeMl = ml;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static bool IsQldEligibleWineOrSpiritBottle(string? name, string? material, string? containerType = null)
+    {
+        if (MapMaterial(material) != "glass") return false;
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        if (!string.IsNullOrWhiteSpace(containerType)
+            && (NonEligibleWineSpiritContextRegex.IsMatch(containerType) || DrinkingGlassRegex.IsMatch(containerType)))
+        {
+            return false;
+        }
+        if (!QldWineSpiritRegex.IsMatch(name)) return false;
+        if (NonEligibleWineSpiritContextRegex.IsMatch(name)) return false;
+        // ASCII "Rose" is common on Australian rosé labels (e.g. "Rose 750ml", "Jacob's Creek Rose 750ml"),
+        // so promote it unless paired with non-wine rose words (water, tea, lemonade, toner, petal, etc.).
+        if (!UnambiguousWineSpiritRegex.IsMatch(name) && NonWineRoseContextRegex.IsMatch(name))
+            return false;
+        if (DrinkingGlassRegex.IsMatch(name) && !name.Contains("bottle", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (TryExtractVolumeMl(name, out var ml))
+        {
+            if (ml < 150.0 || ml > 3000.0) return false;
+        }
+        else if (MiniatureBottleRegex.IsMatch(name))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    public static bool ApplyQldEligibilityRules(IdentifiedContainer container, string? containerType = null)
+    {
+        if (!container.Eligible && IsQldEligibleWineOrSpiritBottle(container.Name, container.Material, containerType))
+        {
+            container.Eligible = true;
+            return true;
+        }
+        return false;
     }
 
     // ── LLM fallback: PACT/Sovrgn gateway (opt-in, fail-closed) → Azure OpenAI ──
@@ -192,15 +301,19 @@ ALWAYS return a JSON object with two fields:
 2. ""message"": a short, friendly message about what you see (ALWAYS include this, even if no containers found)
 
 For each container in the array, include:
-- name: product name and size (e.g. ""Coca-Cola 375ml can"", ""Mount Franklin 600ml bottle"")
+- name: product name and size (e.g. ""Coca-Cola 375ml can"", ""Penfolds Pinot Noir 750ml glass bottle"", ""Mount Franklin 600ml bottle"")
 - material: one of ""aluminium"", ""pet"", ""glass"", ""liquid_paperboard""
 - count: how many of this exact item you see
-- eligible: true if it's a beverage container between 150ml and 3L
+- eligible: true if eligible under the Queensland (QLD) Containers for Change scheme
+
+QUEENSLAND ELIGIBILITY RULES (effective 1 Nov 2023):
+- ELIGIBLE (eligible: true): Most drink containers between 150ml and 3L — aluminium/steel drink cans, plastic PET/HDPE drink bottles, beer/cider glass bottles, juice boxes/poppers and flavoured milk cartons UNDER 1L, AND glass wine bottles (red, white, rosé, sparkling, champagne, fortified wine 150ml–3L) AND glass pure spirit bottles (whisky, bourbon, scotch, vodka, gin, rum, tequila, brandy, liqueur 150ml–3L).
+- INELIGIBLE (eligible: false): Plain (unflavoured) milk of any size, flavoured milk 1L or larger, 100% pure fruit/vegetable juice 1L or larger, cordial/syrup/concentrate bottles, cask wine (bladders/goon bags) or wine sachets, cooking oils/vinegars/sauces, health tonics/medicines, or containers smaller than 150ml (e.g. 50ml mini spirit bottles) or larger than 3L.
 
 Material classification rules:
 - aluminium: metal cans (beer cans, soft drink cans, energy drink cans, premix cans)
 - pet: plastic bottles (water bottles, soft drink bottles, juice bottles)
-- glass: glass bottles (beer stubbies, wine bottles, spirit bottles)
+- glass: glass bottles (beer stubbies, wine bottles, spirit bottles, glass soft drink bottles)
 - liquid_paperboard: cartons/poppers (juice boxes, flavoured milk cartons)
 
 If you cannot identify the specific product, describe what you see (e.g. ""silver aluminium can 375ml"").
@@ -701,7 +814,31 @@ No containers (blurry):
             var result = JsonSerializer.Deserialize<VisionResult>(content, jsonOpts);
             if (result != null)
             {
-                result.Containers = (result.Containers ?? []).Select(NormalizeContainer).ToList();
+                var promotedAny = false;
+                var normalizedList = new List<IdentifiedContainer>();
+                foreach (var item in result.Containers ?? [])
+                {
+                    var wasEligible = item.Eligible;
+                    var norm = NormalizeContainer(item);
+                    if (!wasEligible && norm.Eligible) promotedAny = true;
+                    normalizedList.Add(norm);
+                }
+                result.Containers = normalizedList;
+
+                // If an upstream model marked a QLD-eligible glass wine/spirit bottle ineligible
+                // and authored a matching "not eligible" banner, replace the contradictory copy —
+                // both for all-eligible scans and mixed scans containing excluded items.
+                if (promotedAny
+                    && result.Containers.Count > 0
+                    && ContradictoryIneligibleMessageRegex.IsMatch(result.Message))
+                {
+                    var eligibleCount = result.Containers.Where(c => c.Eligible).Sum(c => c.Count);
+                    var ineligibleCount = result.Containers.Where(c => !c.Eligible).Sum(c => c.Count);
+                    result.Message = ineligibleCount > 0
+                        ? $"Spotted {eligibleCount} QLD-eligible {(eligibleCount == 1 ? "container" : "containers")} ({ineligibleCount} excluded {(ineligibleCount == 1 ? "item" : "items")} skipped) — ready to sort!"
+                        : $"Spotted {eligibleCount} QLD-eligible {(eligibleCount == 1 ? "container" : "containers")} — ready to sort!";
+                }
+
                 return result;
             }
         }

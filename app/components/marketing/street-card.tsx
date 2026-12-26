@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import QRCode from "qrcode";
 import { Logo } from "@/app/components/shared/logo";
 import { readStoredProfileId } from "@/lib/config";
@@ -50,6 +51,15 @@ export function StreetCard({ suburb, slug }: { suburb: string; slug: string }) {
       `}</style>
 
       <div className="no-print mx-auto max-w-lg px-6 pt-8 pb-4 text-center">
+        <div className="flex items-center justify-center gap-4 mb-3 text-[13px] font-semibold">
+          <Link href={`/brisbane/${slug}`} className="text-slate-600 hover:text-slate-900 underline">
+            ← Back to {suburb}
+          </Link>
+          <span className="text-slate-300">·</span>
+          <Link href={`/flyer?suburb=${slug}`} className="text-emerald-700 hover:text-emerald-900 underline">
+            Full A4 flyer
+          </Link>
+        </div>
         <p className="text-[13px] text-slate-500">
           Six cards per A4. Print, cut, and share them across {suburb}.
         </p>
@@ -69,10 +79,12 @@ export function StreetCard({ suburb, slug }: { suburb: string; slug: string }) {
             key={i}
             className="card flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4"
           >
-            <div className="flex-1">
-              <div className="mb-2.5 flex items-center gap-2">
-                <Logo size="sm" />
-                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+            <div className="flex-1 min-w-0">
+              <div className="mb-2.5 flex items-center justify-between gap-2 flex-wrap">
+                <div className="shrink-0 whitespace-nowrap">
+                  <Logo size="sm" />
+                </div>
+                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-900 whitespace-nowrap shrink-0">
                   8¢ / Can
                 </span>
               </div>
@@ -80,8 +92,7 @@ export function StreetCard({ suburb, slug }: { suburb: string; slug: string }) {
                 Scan, sort,<br />skip the depot.
               </p>
               <p className="mt-1.5 text-[12px] leading-snug text-slate-600">
-                Scan a can, earn 8¢. We collect from your kerb — you never drive
-                to a depot.
+                Scan cans, bottles &amp; QLD wine/spirit glass for 8¢. We collect from your kerb — no depot trip.
               </p>
               <p className="mt-1.5 text-[11px] font-semibold text-violet-800">
                 Starting in {suburb} · thegoodsort.org
