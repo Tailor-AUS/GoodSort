@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Building2, Mail, Recycle, Check, ShieldCheck, ChevronDown, ChevronUp } from "lucide-react";
 import { apiUrl, authHeaders, hasValidToken, clearAuth, persistWaitlistFromUrl, readDayHint, readPlaceHint, readReferrerId, readStoredProfile, readStoredProfileId, writePlaceHint } from "@/lib/config";
-import { track } from "@/lib/analytics";
+import { track, trackCampaignLanding } from "@/lib/analytics";
 import { canonicalSuburb, inviteMessage, streetInviteUrl, residentialNeedsStreet } from "@/lib/brisbane";
 import { AddressAutocomplete, geocodeAddress } from "@/app/components/shared/address-autocomplete";
 import { InviteActions } from "@/app/components/shared/invite-actions";
@@ -68,6 +68,7 @@ export default function OnboardPage() {
 
   useEffect(() => {
     persistWaitlistFromUrl();
+    trackCampaignLanding();
     track("onboard_viewed");
     try { setSuburbHint(sessionStorage.getItem("goodsort_suburb_hint")); } catch { /* ignore */ }
     const hinted = readDayHint();

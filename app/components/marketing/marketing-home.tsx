@@ -6,8 +6,8 @@ import { useRouter } from "next/navigation";
 import { ShieldCheck, ChevronRight, Recycle, Banknote, Truck, ArrowDown, Check, MapPin, Home, ScanBarcode } from "lucide-react";
 import { launchBonusHeadline } from "@/lib/credit";
 import { apiUrl, clearAuth, hasValidToken, persistWaitlistFromUrl, readDayHint, readReferrerId, readStoredProfile, waitlistContinuePath, writeDayHint } from "@/lib/config";
-import { track } from "@/lib/analytics";
-import { BCC_BIN_DAY_DATASET, LIVE_VOLUME_THRESHOLD, dayClusterStats, daySlug, findSuburb, inviteMessage, sameSuburb, streetInviteUrl, titleSuburb, type GrowthSuburb } from "@/lib/brisbane";
+import { track, trackCampaignLanding } from "@/lib/analytics";
+import { BCC_BIN_DAY_DATASET, HERO_TRACTION_THRESHOLD, LIVE_VOLUME_THRESHOLD, dayClusterStats, daySlug, findSuburb, inviteMessage, sameSuburb, selectHeroSuburbs, streetInviteUrl, type GrowthSuburb } from "@/lib/brisbane";
 import { Logo } from "@/app/components/shared/logo";
 import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
 import { HeroKerbsideCard, SortAnimation } from "@/app/components/shared/sort-animation";
@@ -37,6 +37,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
 
   useEffect(() => {
     persistWaitlistFromUrl();
+    trackCampaignLanding(suburbName ?? null);
     setDayHint(readDayHint());
     if (suburbName) sessionStorage.setItem("goodsort_suburb_hint", suburbName);
     if (!hasValidToken()) {
@@ -228,34 +229,23 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
     );
   }
 
-  const heroSuburbs = (() => {
-    const liveList = (growth?.suburbs ?? [])
-      .filter((s) => s.suburb && s.suburb !== "UNKNOWN")
-      .slice(0, 3)
-      .map((s) => ({
-        name: titleSuburb(s.suburb),
-        slug: findSuburb(s.suburb)?.slug ?? s.suburb.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
-        containers: s.containers ?? 0,
-        live: Boolean(s.live),
-      }));
-    if (liveList.length >= 3) return liveList;
-    const defaults = [
-      { name: "Moorooka", slug: "moorooka", containers: 0, live: false },
-      { name: "Annerley", slug: "annerley", containers: 0, live: false },
-      { name: "Tarragindi", slug: "tarragindi", containers: 0, live: false },
-    ];
-    for (const d of defaults) {
-      if (liveList.length >= 3) break;
-      if (!liveList.some((x) => x.slug === d.slug)) liveList.push(d);
+  const heroSuburbs = selectHeroSuburbs(growth?.suburbs);
+
+  function scrollToHowItWorks(e: React.MouseEvent<HTMLAnchorElement>) {
+    const target = document.getElementById("how-it-works");
+    if (!target) return;
+    e.preventDefault();
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#how-it-works`);
     }
-    return liveList;
-  })();
+  }
 
   return (
     <div className="min-h-dvh bg-[#f6f7f5] overflow-y-auto overscroll-none">
       {/* ══════════════════ FULL-BLEED APPLE LIQUID GLASS HERO ══════════════════ */}
       <section
-        className="relative min-h-[92svh] overflow-hidden flex flex-col justify-between text-white"
+        className="relative min-h-[82svh] sm:min-h-[86svh] overflow-hidden flex flex-col justify-between text-white"
         style={{ paddingTop: "max(16px, env(safe-area-inset-top, 16px))" }}
       >
         {/* Full-bleed sunlit Brisbane Queenslander veranda backdrop */}
@@ -264,13 +254,13 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
           <img
             src="/images/brisbane-veranda-glass.webp"
             alt=""
-            className="h-full w-full object-cover object-center brightness-[1.14] saturate-[1.08]"
+            className="h-full w-full object-cover object-center brightness-[1.10] saturate-[1.06]"
           />
           <div
             className="absolute inset-0"
             style={{
               background:
-                "linear-gradient(180deg, rgba(10,28,38,0.16) 0%, rgba(14,32,36,0.12) 44%, rgba(8,22,22,0.40) 100%)",
+                "radial-gradient(ellipse 78% 56% at 50% 44%, rgba(8,22,28,0.52) 0%, rgba(8,22,28,0.22) 62%, rgba(8,22,28,0) 100%), linear-gradient(180deg, rgba(10,28,38,0.24) 0%, rgba(14,32,36,0.16) 44%, rgba(8,22,22,0.46) 100%)",
             }}
           />
         </div>
@@ -342,29 +332,32 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
           </button>
           </div>
 
-          {/* Mobile compact quick-nav pills so 390px visitors can reach Suburbs, Bags, Flyer, and Runners */}
+          {/* Mobile compact quick-nav pills so 390px visitors can reach Suburbs, Bags, Flyer, Guide, and Runners */}
           <nav
             aria-label="Mobile navigation"
             className="mt-2.5 flex md:hidden items-center justify-center gap-1.5 flex-wrap"
           >
-            <Link href="/marketplace#suburb-map" className="min-h-[36px] px-3 py-1 rounded-full liquid-glass-pill text-[12px] font-semibold text-white inline-flex items-center">
+            <Link href="/marketplace#suburb-map" className="min-h-[36px] px-2.5 py-1 rounded-full liquid-glass-pill text-[11px] font-semibold text-white inline-flex items-center">
               Suburbs
             </Link>
-            <Link href="/bags" className="min-h-[36px] px-3 py-1 rounded-full liquid-glass-pill text-[12px] font-semibold text-white inline-flex items-center">
+            <Link href="/bags" className="min-h-[36px] px-2.5 py-1 rounded-full liquid-glass-pill text-[11px] font-semibold text-white inline-flex items-center">
               Bags
             </Link>
-            <Link href="/flyer" className="min-h-[36px] px-3 py-1 rounded-full liquid-glass-pill text-[12px] font-semibold text-white inline-flex items-center">
+            <Link href="/flyer" className="min-h-[36px] px-2.5 py-1 rounded-full liquid-glass-pill text-[11px] font-semibold text-white inline-flex items-center">
               Flyer
             </Link>
-            <Link href="/runner/signup" className="min-h-[36px] px-3 py-1 rounded-full liquid-glass-pill text-[12px] font-semibold text-white inline-flex items-center">
+            <Link href="/guides/containers-for-change-brisbane" className="min-h-[36px] px-2.5 py-1 rounded-full liquid-glass-pill text-[11px] font-semibold text-white inline-flex items-center">
+              Guide
+            </Link>
+            <Link href="/runner/signup" className="min-h-[36px] px-2.5 py-1 rounded-full liquid-glass-pill text-[11px] font-semibold text-white inline-flex items-center">
               Runners
             </Link>
           </nav>
         </header>
 
         {/* Centerpiece Hero Typography + Liquid Glass Scan Capsule */}
-        <div className="relative z-10 w-full max-w-3xl mx-auto px-5 sm:px-8 py-8 sm:py-12 text-center">
-          <div className="inline-flex items-center gap-2 liquid-glass-pill text-white text-[12px] font-semibold px-3.5 py-1.5 rounded-full mb-5">
+        <div className="relative z-10 w-full max-w-3xl mx-auto px-5 sm:px-8 pt-3 pb-7 sm:pt-5 sm:pb-9 my-auto text-center">
+          <div className="inline-flex items-center gap-2 liquid-glass-pill text-white text-[12px] font-semibold px-3.5 py-1.5 rounded-full mb-4">
             <MapPin className="w-3.5 h-3.5 text-emerald-300" />
             <span>{suburbName ? `${suburbName} · 8¢ at your door` : "Brisbane · 8¢ at your door"}</span>
           </div>
@@ -375,10 +368,10 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
             </p>
           )}
 
-          <h1 className="text-[40px] sm:text-[62px] leading-[1.02] font-display font-extrabold tracking-[-0.03em] text-white glass-text-shadow mb-4">
+          <h1 className="text-[40px] sm:text-[62px] leading-[1.02] font-display font-extrabold tracking-[-0.03em] text-white glass-text-shadow mb-3.5">
             Scan, sort, skip the depot.
           </h1>
-          <p className="text-white/90 text-[16px] sm:text-[19px] leading-relaxed max-w-xl mx-auto mb-6 glass-text-shadow">
+          <p className="text-white text-[16px] sm:text-[19px] font-medium leading-relaxed max-w-xl mx-auto mb-6 glass-text-shadow">
             Scan a can, earn 8¢. We collect from your kerb — you never drive to a depot.
           </p>
 
@@ -409,7 +402,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
                 if (hasValidToken()) { void waitlistContinuePath().then((path) => router.push(path)); return; }
                 setShowAuth(true);
               }}
-              className="inline-flex items-center justify-center min-h-[44px] mt-2 px-4 py-2 text-white/90 hover:text-white text-[13px] font-semibold transition-colors glass-text-shadow"
+              className="inline-flex items-center justify-center min-h-[44px] mt-2.5 px-4 py-2 rounded-full liquid-glass-subtle hover:bg-white/25 text-white text-[13px] font-semibold transition-colors glass-text-shadow"
             >
               No container handy? Join your suburb waitlist or sign in →
             </button>
@@ -427,9 +420,9 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
             )
           )}
 
-          <p className="text-white/90 text-[12px] max-w-md mx-auto glass-text-shadow">
+          <p className="text-white/95 text-[12px] max-w-md mx-auto glass-text-shadow">
             An 8¢ sorting credit paid after pickup and depot verification (including QLD wine &amp; spirit glass bottles).{" "}
-            <a href="#how-it-works" className="underline font-semibold text-white hover:text-emerald-200">How it works</a>.
+            <a href="#how-it-works" onClick={scrollToHowItWorks} className="underline font-semibold text-white hover:text-emerald-200">How it works</a>.
           </p>
 
           {place && (
@@ -481,6 +474,13 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {heroSuburbs.map((s) => {
               const progressPct = Math.min(100, Math.round((s.containers / LIVE_VOLUME_THRESHOLD) * 100));
+              const isFounding = !s.live && s.containers < HERO_TRACTION_THRESHOLD;
+              const badgeLabel = s.live ? "Ready" : isFounding ? "Founding" : "Forming";
+              const subtitle = s.live || !isFounding
+                ? `${s.containers.toLocaleString()} / ${LIVE_VOLUME_THRESHOLD.toLocaleString()} cans`
+                : s.containers > 0
+                ? `${s.containers.toLocaleString()} scanned · 1,000-can run forming`
+                : "Founding streets open · 1,000-can run";
               return (
                 <Link
                   key={s.slug}
@@ -498,17 +498,17 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
                           : "bg-emerald-500/35 border border-emerald-200/40 text-emerald-100"
                       }`}
                     >
-                      {s.live ? "Ready" : "Forming"}
+                      {badgeLabel}
                     </span>
                   </div>
                   <div>
-                    <p className="text-[12px] text-white/90 tabular-nums mb-1.5 glass-text-shadow">
-                      {`${s.containers.toLocaleString()} / ${LIVE_VOLUME_THRESHOLD.toLocaleString()} cans`}
+                    <p className="text-[12px] text-white/95 tabular-nums mb-1.5 glass-text-shadow">
+                      {subtitle}
                     </p>
                     <div className="h-1.5 rounded-full bg-white/20 overflow-hidden">
                       <div
                         className="h-full rounded-full bg-emerald-400"
-                        style={{ width: `${Math.max(progressPct, s.containers > 0 ? 6 : 0)}%` }}
+                        style={{ width: `${s.containers > 0 ? Math.max(progressPct, 6) : 0}%` }}
                       />
                     </div>
                   </div>
@@ -551,7 +551,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
         </div>
       </section>
 
-      <section id="how-it-works" className="px-5 py-14 max-w-2xl mx-auto">
+      <section id="how-it-works" className="scroll-mt-16 px-5 py-14 max-w-2xl mx-auto">
         <h2 className="text-center text-[12px] text-slate-500 font-semibold uppercase tracking-[0.15em] mb-4">How it works</h2>
         <div className="hidden lg:block mb-8"><HeroKerbsideCard suburbName={suburbName} /></div>
         <div className="mb-10"><SortAnimation /></div>

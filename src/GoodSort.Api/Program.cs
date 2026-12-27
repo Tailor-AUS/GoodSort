@@ -1851,7 +1851,7 @@ var waitlistEvents = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     "scan_camera_opened", "scan_captured", "scan_credited", "first_scan_credited",
     "otp_sent", "otp_verified", "household_joined", "payout_details_saved",
     "bag_tagged", "flyer_printed",
-    "invite_whatsapp", "invite_sms", "invite_share", "invite_landed", "suburb_picked",
+    "invite_whatsapp", "invite_sms", "invite_share", "invite_landed", "campaign_landed", "suburb_picked",
     "bin_day_looked_up",
     "points_swap_voted", "cash_payout_selected",
     "camera_denied", "scan_vision_ok", "scan_vision_empty", "scan_vision_error",
@@ -3849,6 +3849,7 @@ app.MapGet("/api/admin/live-feed", async (int? minutes, int? limit, GoodSortDbCo
         "invite_sms" => ("cta", "success", "Shared invite via SMS"),
         "invite_share" => ("cta", "success", "Copied / shared street link"),
         "invite_landed" => ("page", "info", "Landed via neighbour invite"),
+        "campaign_landed" => ("page", "success", "Landed from campaign / flyer"),
         "points_swap_voted" => ("cta", "info", "Voted for points swap"),
         "cash_payout_selected" => ("cta", "info", "Selected 8¢ cash payouts"),
         _ => ("page", "info", name.Replace('_', ' ')),
@@ -3858,7 +3859,17 @@ app.MapGet("/api/admin/live-feed", async (int? minutes, int? limit, GoodSortDbCo
     {
         var (kind, severity, title) = DescribeGrowthEvent(e.Name);
         var detailParts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(e.Path)) detailParts.Add(e.Path);
+        if (string.Equals(e.Name, "campaign_landed", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(e.Path)
+            && e.Path.StartsWith("/c/", StringComparison.Ordinal)
+            && e.Path.Length > 3)
+        {
+            detailParts.Add($"Source: {e.Path[3..]}");
+        }
+        else if (!string.IsNullOrWhiteSpace(e.Path))
+        {
+            detailParts.Add(e.Path);
+        }
         if (!string.IsNullOrWhiteSpace(e.Suburb)) detailParts.Add(e.Suburb);
         stream.Add((e.CreatedAt, new
         {
@@ -4083,6 +4094,17 @@ app.MapGet("/api/admin/live-feed", async (int? minutes, int? limit, GoodSortDbCo
         .Take(10)
         .ToList();
 
+    var topSources = growthEvents
+        .Where(e => string.Equals(e.Name, "campaign_landed", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(e.Path)
+                    && e.Path.StartsWith("/c/", StringComparison.Ordinal)
+                    && e.Path.Length > 3)
+        .GroupBy(e => e.Path![3..])
+        .Select(g => new { source = g.Key, events = g.Count() })
+        .OrderByDescending(x => x.events)
+        .Take(10)
+        .ToList();
+
     // ── Per-tester live journeys (profiles + unverified OTP leads) ──
     var otpsByEmail = testerOtps
         .GroupBy(o => o.Email.Trim().ToLowerInvariant())
@@ -4238,6 +4260,7 @@ app.MapGet("/api/admin/live-feed", async (int? minutes, int? limit, GoodSortDbCo
         pulse,
         funnel,
         topSuburbs,
+        topSources,
         testers,
         stream = orderedStream,
     });
@@ -4245,7 +4268,7 @@ app.MapGet("/api/admin/live-feed", async (int? minutes, int? limit, GoodSortDbCo
     .RequireAuthorization(AuthHelpers.AdminPolicy);
 
 // ── Admin: Tomorrow's pickups + active/pilot runner status ──
-app.MapGet("/api/admin/pickups/tomorrow", async (GoodSortDbContext db) =>
+app.MapGet("/api/admin/pickups/tomorrow", async (GoodSortDbContext db, IConfiguration cfg) =>
 {
     var brisbane = BrisbaneTime.Now;
     var tomorrowDow = (int)brisbane.AddDays(1).DayOfWeek;
@@ -4253,6 +4276,7 @@ app.MapGet("/api/admin/pickups/tomorrow", async (GoodSortDbContext db) =>
 
     var activeRuns = await db.Runs
         .Include(r => r.Runner).ThenInclude(rp => rp!.Profile)
+        .Include(r => r.DropPoint)
         .Include(r => r.Stops)
         .Where(r => (RunLifecycle.HoldsBin.Contains(r.Status) || r.Status == "completed")
                     && (!RunLifecycle.Unclaimed.Contains(r.Status) || r.ExpiresAt > utcNow))
@@ -4278,10 +4302,21 @@ app.MapGet("/api/admin/pickups/tomorrow", async (GoodSortDbContext db) =>
         .ToListAsync();
 
     var hhIds = households.Select(h => h.Id).ToHashSet();
+    var missingStopHhIds = activeRunHhIds.Where(id => !hhIds.Contains(id)).ToHashSet();
+    var stopHouseholds = missingStopHhIds.Count == 0
+        ? new List<Household>()
+        : await db.Households.AsNoTracking().Where(h => missingStopHhIds.Contains(h.Id)).ToListAsync();
+    var hhById = households.Concat(stopHouseholds).ToDictionary(h => h.Id);
+
     var bins = await db.Bins
         .Where(b => (b.HouseholdId != null && hhIds.Contains(b.HouseholdId.Value)) || activeStopBinIds.Contains(b.Id))
         .ToListAsync();
     var binById = bins.ToDictionary(b => b.Id);
+
+    var depots = await db.Depots.AsNoTracking()
+        .OrderBy(d => d.Name)
+        .Select(d => new { d.Id, d.Name, d.Address, d.Lat, d.Lng })
+        .ToListAsync();
 
     var assignedRuns = activeRuns
         .Where(r => !RunLifecycle.Unclaimed.Contains(r.Status))
@@ -4296,6 +4331,15 @@ app.MapGet("/api/admin/pickups/tomorrow", async (GoodSortDbContext db) =>
         runsClaimed = assignedRuns.Count,
         householdsUncovered = households.Count(h => !assignedRuns.Any(r =>
             r.Stops.Any(s => binById.TryGetValue(s.BinId, out var b) && b.HouseholdId == h.Id))),
+        rateCard = new
+        {
+            crpActive = CrpSettlement.IsCrpActive(cfg),
+            coexRefundCents = 10,
+            coexGrossCents = 18.04,
+            sorterCents = CrpSettlement.ActiveHouseholdRateCents(cfg),
+            runnerTargetCents = 3,
+        },
+        depots,
         households = households.Select(h => new {
             h.Id, h.Name, h.Address, h.PendingContainers, h.UsesDivider, h.BinIsOut, h.BinStatus,
             memberEmails = h.Members.Select(m => m.Email).Where(e => e != null),
@@ -4305,7 +4349,27 @@ app.MapGet("/api/admin/pickups/tomorrow", async (GoodSortDbContext db) =>
             r.DepotVerifiedContainers, r.CoexDocketRef, r.PerContainerCents, r.EstimatedPayoutCents,
             runnerName = r.Runner != null ? r.Runner.Profile!.Name : null,
             runnerEmail = r.Runner != null ? r.Runner.Profile!.Email : null,
+            dropPointName = r.DropPoint?.Name,
+            dropPointAddress = r.DropPoint?.Address,
             stops = r.Stops.Count,
+            stopDetails = r.Stops
+                .OrderBy(s => s.Sequence)
+                .Select(s =>
+                {
+                    binById.TryGetValue(s.BinId, out var bin);
+                    Household? hh = null;
+                    if (bin?.HouseholdId is Guid hid) hhById.TryGetValue(hid, out hh);
+                    return new
+                    {
+                        sequence = s.Sequence,
+                        householdName = hh?.Name ?? bin?.Name ?? $"Stop {s.Sequence}",
+                        address = hh?.Address ?? bin?.Address ?? "Address pending",
+                        suburb = hh?.Suburb,
+                        estimatedContainers = s.EstimatedContainers,
+                        binIsOut = hh?.BinIsOut ?? false,
+                    };
+                })
+                .ToList(),
         }),
     });
 }).RequireAuthorization(AuthHelpers.AdminPolicy);

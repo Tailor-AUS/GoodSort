@@ -6,6 +6,8 @@ export const API_URL =
 export const REFERRER_STORAGE_KEY = "goodsort_referrer";
 export const REFERRER_EXPIRES_KEY = "goodsort_referrer_exp";
 export const NEXT_PATH_KEY = "goodsort_next_path";
+export const CAMPAIGN_SOURCE_KEY = "goodsort_campaign_src";
+export const CAMPAIGN_LOGGED_KEY = "goodsort_campaign_logged";
 export const DAY_HINT_KEY = "goodsort_day_hint";
 export const PLACE_HINT_KEY = "goodsort_place_hint";
 const REFERRER_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -178,10 +180,52 @@ export function persistDayFromUrl(): void {
   if (day != null) sessionStorage.setItem(DAY_HINT_KEY, String(day));
 }
 
+const CAMPAIGN_SOURCE_RE = /^[a-z0-9][a-z0-9_-]{1,31}$/;
+const UUID_FRAGMENT_RE = /[0-9a-f]{8}-[0-9a-f]{4}/i;
+const HEX_32_RE = /^[0-9a-f]{32}$/i;
+
+/**
+ * Strict PII-free campaign slug sanitizer for ?src= / ?utm_source= attribution
+ * (e.g. "st-lizzies", "flyer-moorooka", "fb-tarragindi"). Rejects emails, GUIDs,
+ * hex tokens, phone numbers / barcodes (8+ consecutive digits), and paths.
+ */
+export function sanitizeCampaignSource(raw: string | null | undefined): string | undefined {
+  const trimmed = raw?.trim().toLowerCase();
+  if (!trimmed) return undefined;
+  if (!CAMPAIGN_SOURCE_RE.test(trimmed)) return undefined;
+  if (/\d{8,}/.test(trimmed)) return undefined;
+  if (UUID_FRAGMENT_RE.test(trimmed) || HEX_32_RE.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+export function persistCampaignFromUrl(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  const params = new URLSearchParams(window.location.search);
+  const src = sanitizeCampaignSource(params.get("src") || params.get("utm_source"));
+  if (!src) return undefined;
+  try {
+    sessionStorage.setItem(CAMPAIGN_SOURCE_KEY, src);
+  } catch { /* ignore */ }
+  return src;
+}
+
+export function readCampaignSource(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  const params = new URLSearchParams(window.location.search);
+  const fromUrl = sanitizeCampaignSource(params.get("src") || params.get("utm_source"));
+  if (fromUrl) return fromUrl;
+  try {
+    return sanitizeCampaignSource(sessionStorage.getItem(CAMPAIGN_SOURCE_KEY));
+  } catch {
+    return undefined;
+  }
+}
+
 export function persistWaitlistFromUrl(): void {
   persistReferrerFromUrl();
   persistDayFromUrl();
   persistNextPathFromUrl();
+  persistCampaignFromUrl();
 }
 
 export function writeDayHint(day: number): void {

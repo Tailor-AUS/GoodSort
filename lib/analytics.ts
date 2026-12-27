@@ -1,4 +1,4 @@
-import { apiUrl } from "./config.ts";
+import { apiUrl, CAMPAIGN_LOGGED_KEY, persistCampaignFromUrl } from "./config.ts";
 
 /**
  * The funnel we can actually measure. Must stay in step with the server
@@ -29,6 +29,7 @@ export const TRACKED_EVENTS = [
   "invite_sms",
   "invite_share",
   "invite_landed",
+  "campaign_landed",
   "suburb_picked",
   "bin_day_looked_up",
   "points_swap_voted",
@@ -47,7 +48,7 @@ export type TrackedEvent = (typeof TRACKED_EVENTS)[number];
 const ALLOWED = new Set<string>(TRACKED_EVENTS);
 
 /** First-party waitlist funnel. No third-party tracker. No email or address. */
-export function track(name: string, props?: { suburb?: string | null }) {
+export function track(name: string, props?: { suburb?: string | null; path?: string | null }) {
   if (typeof window === "undefined") return;
   if (!ALLOWED.has(name)) {
     // Silently dropping an unknown name is how instrumentation quietly rots:
@@ -62,10 +63,17 @@ export function track(name: string, props?: { suburb?: string | null }) {
   try {
     suburb = suburb ?? sessionStorage.getItem("goodsort_suburb_hint");
   } catch { /* ignore */ }
+  const customPath =
+    typeof props?.path === "string" &&
+    props.path.startsWith("/") &&
+    !props.path.startsWith("//") &&
+    !/[?#@\s]/.test(props.path)
+      ? props.path
+      : null;
   const body = JSON.stringify({
     name,
     suburb,
-    path: window.location.pathname,
+    path: customPath ?? window.location.pathname,
   });
   fetch(apiUrl("/api/growth/events"), {
     method: "POST",
@@ -73,4 +81,23 @@ export function track(name: string, props?: { suburb?: string | null }) {
     body,
     keepalive: true,
   }).catch(() => {});
+}
+
+/**
+ * Records a PII-free campaign or printed-flyer landing (?src=st-lizzies, ?src=flyer-moorooka)
+ * once per session per source slug, using the clean virtual path `/c/<slug>`.
+ */
+export function trackCampaignLanding(suburb?: string | null): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  const src = persistCampaignFromUrl();
+  if (!src) return undefined;
+  try {
+    const prev = sessionStorage.getItem(CAMPAIGN_LOGGED_KEY);
+    if (prev === src) return src;
+    sessionStorage.setItem(CAMPAIGN_LOGGED_KEY, src);
+  } catch {
+    /* sessionStorage blocked — still record the landing */
+  }
+  track("campaign_landed", { suburb: suburb ?? null, path: `/c/${src}` });
+  return src;
 }
