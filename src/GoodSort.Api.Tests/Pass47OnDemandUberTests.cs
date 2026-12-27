@@ -347,17 +347,22 @@ public class Pass47OnDemandUberTests : IDisposable
             Assert.Equal(0, activeMoorookaStops);
 
             // 9. Explicit admin pilot generation (forcePilotCollecting: true) stages a serviceable
-            //    household with BinIsOut == false, AND a subsequent ordinary pass preserves that pilot run
-            //    until the household explicitly cancels pickup.
+            //    household with BinIsOut == false using AdminStaged = true (preserving BinIsOut == false
+            //    so SendRunClaimedBagOutAlert still emails the homeowner), AND a subsequent ordinary pass
+            //    preserves that pilot run until the household explicitly cancels pickup.
             await runGen.TriggerNowAsync(CancellationToken.None, forcePilotCollecting: true);
             await runGen.TriggerNowAsync(CancellationToken.None, forcePilotCollecting: false);
 
-            var pilotStopsAfterOrdinaryPass = await db.RunStops.AsNoTracking()
-                .CountAsync(s => s.BinId == moorookaBin.Id && RunLifecycle.HoldsBin.Contains(s.Run.Status));
-            Assert.Equal(1, pilotStopsAfterOrdinaryPass);
+            var moorookaAfterPilot = await db.Households.AsNoTracking().FirstAsync(h => h.Id == moorooka.HouseholdId);
+            Assert.False(moorookaAfterPilot.BinIsOut);
+
+            var pilotStopAfterOrdinaryPass = await db.RunStops.AsNoTracking()
+                .SingleOrDefaultAsync(s => s.BinId == moorookaBin.Id && RunLifecycle.HoldsBin.Contains(s.Run.Status));
+            Assert.NotNull(pilotStopAfterOrdinaryPass);
+            Assert.True(pilotStopAfterOrdinaryPass!.AdminStaged);
         }
 
-        // Explicit cancellation still prunes the admin-staged pilot stop cleanly
+        // Explicit cancellation clears AdminStaged and prunes the admin-staged pilot stop cleanly
         var cancelPilot = await moorooka.Client.PostAsJsonAsync($"/api/households/{moorooka.HouseholdId}/bin-out", new { @out = false });
         Assert.Equal(HttpStatusCode.OK, cancelPilot.StatusCode);
         Assert.Equal(1, (await cancelPilot.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("removedFromUnclaimedRuns").GetInt32());

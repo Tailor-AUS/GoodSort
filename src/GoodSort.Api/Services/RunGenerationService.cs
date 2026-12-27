@@ -173,9 +173,13 @@ public class RunGenerationService : BackgroundService
     /// </summary>
     private async Task PruneCancelledStops(GoodSortDbContext db, PricingService pricing, int minPayoutCents)
     {
-        // Load candidate unclaimed run IDs without tracking so ExecuteUpdateAsync stays clean.
+        // Load candidate non-admin-staged unclaimed stops without tracking so ExecuteUpdateAsync stays clean.
+        // Admin-staged pilot stops (AdminStaged == true) stay intact while BinIsOut == false unless the
+        // household explicitly cancels pickup (which clears AdminStaged in SQL).
         var candidateStops = await db.RunStops.AsNoTracking()
-            .Where(s => RunLifecycle.Unclaimed.Contains(s.Run.Status) && s.Run.RunnerId == null)
+            .Where(s => !s.AdminStaged
+                     && RunLifecycle.Unclaimed.Contains(s.Run.Status)
+                     && s.Run.RunnerId == null)
             .Select(s => new { s.RunId, s.BinId })
             .ToListAsync();
         if (candidateStops.Count == 0) return;
@@ -220,7 +224,30 @@ public class RunGenerationService : BackgroundService
                     .FirstOrDefaultAsync(r => r.Id == runId && r.Status == "reconciling");
                 if (run is null) return false;
 
-                var toRemove = run.Stops.Where(s => cancelledBinIds.Contains(s.BinId)).ToList();
+                // Re-verify live BinIsOut inside the reconcile lock so a concurrent re-opt-in
+                // cannot be pruned by a stale pre-lock read.
+                var lockCandidateStops = run.Stops
+                    .Where(s => !s.AdminStaged && cancelledBinIds.Contains(s.BinId))
+                    .ToList();
+                var toRemove = new List<RunStop>();
+                if (lockCandidateStops.Count > 0)
+                {
+                    var lockHhIds = lockCandidateStops
+                        .Select(s => binToHh.TryGetValue(s.BinId, out var hid) ? hid : (Guid?)null)
+                        .Where(hid => hid.HasValue)
+                        .Select(hid => hid!.Value)
+                        .Distinct()
+                        .ToList();
+                    var liveOutMap = await db.Households.AsNoTracking()
+                        .Where(h => lockHhIds.Contains(h.Id))
+                        .ToDictionaryAsync(h => h.Id, h => h.BinIsOut);
+                    toRemove = lockCandidateStops
+                        .Where(s => binToHh.TryGetValue(s.BinId, out var hid)
+                                 && liveOutMap.TryGetValue(hid, out var isOut)
+                                 && !isOut)
+                        .ToList();
+                }
+
                 if (toRemove.Count == 0)
                 {
                     run.Status = run.EstimatedPayoutCents >= minPayoutCents ? "available" : "below_threshold";
@@ -528,14 +555,10 @@ public class RunGenerationService : BackgroundService
                 if (bin.HouseholdId.HasValue)
                     households.TryGetValue(bin.HouseholdId.Value, out binHh);
 
-                // Persist opt-in state when an explicit admin pilot pass stages a serviceable
-                // household, so subsequent ordinary passes preserve the pilot run unless the
-                // household explicitly cancels pickup.
-                if (forcePilotCollecting && binHh is not null && !binHh.BinIsOut)
-                {
-                    binHh.BinIsOut = true;
-                    binHh.BinIsOutAt ??= DateTime.UtcNow;
-                }
+                // Mark stops staged by explicit admin pilot generation without forcing
+                // binHh.BinIsOut = true, so SendRunClaimedBagOutAlert still emails unnotified
+                // kerbs and bag updates cannot accidentally prune admin-staged pilot runs.
+                var adminStaged = forcePilotCollecting && binHh is not null && !binHh.BinIsOut;
 
                 var stopAddress = binHh is not null && !string.IsNullOrWhiteSpace(binHh.Address)
                     ? binHh.Address
@@ -555,6 +578,7 @@ public class RunGenerationService : BackgroundService
                         Other = bin.Materials.Other,
                     },
                     Sequence = sequence++,
+                    AdminStaged = adminStaged,
                 });
             }
 

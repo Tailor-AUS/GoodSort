@@ -2107,17 +2107,48 @@ static async Task<IResult> SetHouseholdPickupOptInAsync(
 
     if (!req.Out)
     {
-        var unclaimedBefore = myBinIds.Count == 0
-            ? 0
+        var unclaimedRunIdsBefore = myBinIds.Count == 0
+            ? new List<Guid>()
             : await db.Runs.AsNoTracking()
-                .CountAsync(r => RunLifecycle.Unclaimed.Contains(r.Status)
-                              && r.RunnerId == null
-                              && r.Stops.Any(s => myBinIds.Contains(s.BinId)), CancellationToken.None);
+                .Where(r => RunLifecycle.Unclaimed.Contains(r.Status)
+                         && r.RunnerId == null
+                         && r.Stops.Any(s => myBinIds.Contains(s.BinId)))
+                .Select(r => r.Id)
+                .ToListAsync(CancellationToken.None);
+        var unclaimedBefore = unclaimedRunIdsBefore.Count;
+
+        // If any unclaimed stop was admin-staged for this household, clear AdminStaged in SQL
+        // so explicit household cancellation durably opts out across replicas without touching
+        // Run.Status or RunnerId.
+        if (unclaimedRunIdsBefore.Count > 0)
+        {
+            try
+            {
+                await db.RunStops
+                    .Where(s => myBinIds.Contains(s.BinId)
+                             && s.AdminStaged
+                             && unclaimedRunIdsBefore.Contains(s.RunId))
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.AdminStaged, false), CancellationToken.None);
+            }
+            catch (InvalidOperationException)
+            {
+                var stagedStops = await db.RunStops
+                    .Where(s => myBinIds.Contains(s.BinId)
+                             && s.AdminStaged
+                             && unclaimedRunIdsBefore.Contains(s.RunId))
+                    .ToListAsync(CancellationToken.None);
+                if (stagedStops.Count > 0)
+                {
+                    foreach (var stop in stagedStops) stop.AdminStaged = false;
+                    await db.SaveChangesAsync(CancellationToken.None);
+                }
+            }
+        }
 
         // Delegate unclaimed-stop removal to RunGenerationService under the serialized
         // city-wide lease + atomic StatusClaim.TryLockUnclaimedRunForReconcile guard
-        // using durable DB state (BinIsOut == false), so cancellations work across
-        // replicas, never overwrite a Runner claim, and never regenerate on the same pass.
+        // using durable DB state (BinIsOut == false && !AdminStaged), so cancellations
+        // work across replicas, never overwrite a Runner claim, and never regenerate.
         try
         {
             await runGen.TriggerNowAsync(CancellationToken.None, waitIfBusy: true);

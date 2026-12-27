@@ -35,5 +35,15 @@ public class RunStop
     public string? DiscrepancyNote { get; set; }
 
     public int Sequence { get; set; }
+
+    /// <summary>
+    /// True when an admin explicitly staged this stop via pilot run generation
+    /// (forcePilotCollecting) while the household had not yet opted in (BinIsOut == false).
+    /// Keeps the pilot stop across ordinary passes and preserves BinIsOut == false so
+    /// SendRunClaimedBagOutAlert still emails the homeowner when a Runner claims the run.
+    /// Cleared if the household explicitly cancels pickup.
+    /// </summary>
+    public bool AdminStaged { get; set; } = false;
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

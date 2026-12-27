@@ -17,7 +17,7 @@ namespace GoodSort.Api.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "9.0.6")
+                .HasAnnotation("ProductVersion", "9.0.23")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -1110,6 +1110,9 @@ namespace GoodSort.Api.Migrations
                     b.Property<int?>("ActualContainers")
                         .HasColumnType("int");
 
+                    b.Property<bool>("AdminStaged")
+                        .HasColumnType("bit");
+
                     b.Property<DateTime?>("ArrivedAt")
                         .HasColumnType("datetime2");
 
@@ -1638,7 +1641,9 @@ namespace GoodSort.Api.Migrations
 
                             b1.ToTable("Bins");
 
-                            b1.ToJson("Materials");
+                            b1
+                                .ToJson("Materials")
+                                .HasColumnType("nvarchar(max)");
 
                             b1.WithOwner()
                                 .HasForeignKey("BinId");
@@ -1749,7 +1754,9 @@ namespace GoodSort.Api.Migrations
 
                             b1.ToTable("Households");
 
-                            b1.ToJson("Materials");
+                            b1
+                                .ToJson("Materials")
+                                .HasColumnType("nvarchar(max)");
 
                             b1.WithOwner()
                                 .HasForeignKey("HouseholdId");
@@ -1804,7 +1811,9 @@ namespace GoodSort.Api.Migrations
 
                             b1.ToTable("RouteStops");
 
-                            b1.ToJson("Materials");
+                            b1
+                                .ToJson("Materials")
+                                .HasColumnType("nvarchar(max)");
 
                             b1.WithOwner()
                                 .HasForeignKey("RouteStopId");
@@ -1855,7 +1864,9 @@ namespace GoodSort.Api.Migrations
 
                             b1.ToTable("Runs");
 
-                            b1.ToJson("Materials");
+                            b1
+                                .ToJson("Materials")
+                                .HasColumnType("nvarchar(max)");
 
                             b1.WithOwner()
                                 .HasForeignKey("RunId");
@@ -1917,7 +1928,9 @@ namespace GoodSort.Api.Migrations
 
                             b1.ToTable("RunStops");
 
-                            b1.ToJson("Materials");
+                            b1
+                                .ToJson("Materials")
+                                .HasColumnType("nvarchar(max)");
 
                             b1.WithOwner()
                                 .HasForeignKey("RunStopId");
