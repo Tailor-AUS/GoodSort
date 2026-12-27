@@ -2092,18 +2092,198 @@ static async Task<IResult> SetHouseholdPickupOptInAsync(
     if (h is null) return Results.NotFound();
     if (!await CallerCanAccessHousehold(ctx, id, db)) return Results.Forbid();
 
+    var minPayoutCents = RunGenerationService.ResolveMinPayoutCents(cfg);
     h.BinIsOut = req.Out;
     h.BinIsOutAt = req.Out ? DateTime.UtcNow : null;
-    await db.SaveChangesAsync(ct);
+
+    var removedFromUnclaimedRuns = 0;
+    if (!req.Out)
+    {
+        // When a household cancels an opt-in request, remove its stop from any UNCLAIMED
+        // run (never mutating a claimed/in-progress run where a Runner is already en route)
+        // and re-price / demote / expire that run so no Runner is sent to a cancelled kerb.
+        var hhBinIds = await db.Bins.AsNoTracking()
+            .Where(b => b.HouseholdId == id)
+            .Select(b => b.Id)
+            .ToListAsync(ct);
+
+        if (hhBinIds.Count > 0)
+        {
+            var affectedRuns = await db.Runs
+                .Include(r => r.Stops)
+                .Where(r => RunLifecycle.Unclaimed.Contains(r.Status)
+                         && r.Stops.Any(s => hhBinIds.Contains(s.BinId)))
+                .ToListAsync(ct);
+
+            foreach (var run in affectedRuns)
+            {
+                var toRemove = run.Stops.Where(s => hhBinIds.Contains(s.BinId)).ToList();
+                if (toRemove.Count == 0) continue;
+
+                foreach (var stop in toRemove)
+                {
+                    run.Stops.Remove(stop);
+                    db.RunStops.Remove(stop);
+                }
+                removedFromUnclaimedRuns++;
+
+                if (run.Stops.Count == 0)
+                {
+                    run.Status = "expired";
+                    run.EstimatedContainers = 0;
+                    run.EstimatedPayoutCents = 0;
+                    run.EstimatedWeightKg = 0;
+                    run.Materials = new MaterialBreakdown();
+                }
+                else
+                {
+                    var seq = 0;
+                    foreach (var s in run.Stops.OrderBy(s => s.Sequence)) s.Sequence = seq++;
+
+                    run.EstimatedContainers = run.Stops.Sum(s => s.EstimatedContainers);
+                    run.Materials = new MaterialBreakdown
+                    {
+                        Aluminium = run.Stops.Sum(s => s.Materials?.Aluminium ?? 0),
+                        Pet = run.Stops.Sum(s => s.Materials?.Pet ?? 0),
+                        Glass = run.Stops.Sum(s => s.Materials?.Glass ?? 0),
+                        Other = run.Stops.Sum(s => s.Materials?.Other ?? 0),
+                    };
+                    run.EstimatedWeightKg = run.Materials.Aluminium * 0.015
+                                          + run.Materials.Pet * 0.025
+                                          + run.Materials.Glass * 0.300
+                                          + run.Materials.Other * 0.020;
+                    run.CentroidLat = run.Stops.Average(s => s.Lat);
+                    run.CentroidLng = run.Stops.Average(s => s.Lng);
+
+                    var remainingBinIds = run.Stops.Select(s => s.BinId).Distinct().ToList();
+                    var remainingBins = await db.Bins.AsNoTracking()
+                        .Where(b => remainingBinIds.Contains(b.Id) && b.HouseholdId.HasValue)
+                        .ToDictionaryAsync(b => b.Id, b => b.HouseholdId!.Value, ct);
+                    var remainingHhIds = remainingBins.Values.Distinct().ToList();
+                    var remainingHhs = remainingHhIds.Count == 0
+                        ? new Dictionary<Guid, string?>()
+                        : await db.Households.AsNoTracking()
+                            .Where(x => remainingHhIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, x => x.Suburb, ct);
+                    var suburbEntries = run.Stops
+                        .Select(s => remainingBins.TryGetValue(s.BinId, out var hid) && remainingHhs.TryGetValue(hid, out var sub)
+                            ? (Suburb: sub, Containers: s.EstimatedContainers)
+                            : (Suburb: (string?)null, Containers: 0))
+                        .Where(x => BinDayService.CanonicalSuburb(x.Suburb) is not null)
+                        .ToList();
+                    if (suburbEntries.Count > 0)
+                        run.AreaName = RunCluster.ProximityAreaName(suburbEntries, x => x.Suburb, x => x.Containers);
+
+                    var repriced = await pricing.CalculateRate(run);
+                    run.PerContainerCents = repriced.PerContainerCents;
+                    run.EstimatedPayoutCents = repriced.EstimatedPayoutCents;
+                    run.PricingTier = repriced.PricingTier;
+                    run.LastPricedAt = DateTime.UtcNow;
+                    run.Status = run.EstimatedPayoutCents >= minPayoutCents ? "available" : "below_threshold";
+                }
+            }
+        }
+
+        await db.SaveChangesAsync(CancellationToken.None);
+        return Results.Ok(new
+        {
+            h.Id,
+            h.BinIsOut,
+            binIsFull = h.BinIsOut,
+            h.BinIsOutAt,
+            flaggedAt = h.BinIsOutAt,
+            removedFromUnclaimedRuns,
+            nearbyOptedInHouseholds = 0,
+            nearbyOptedInContainers = 0,
+            targetContainers = WaitlistDensity.LiveThreshold,
+            estimatedRunPayoutCents = 0,
+            minPayoutCents,
+            runReady = false,
+            dispatchTriggered = false,
+        });
+    }
+
+    await db.SaveChangesAsync(CancellationToken.None);
 
     var activePricing = await pricing.GetActiveConfig();
-    var baseRateCents = Math.Max(1, activePricing.BaseCents);
-    var minPayoutCents = RunGenerationService.ResolveMinPayoutCents(cfg);
+    var dispatchTriggered = false;
+    var eligibleForOnDemand = h.Type != "unit_complex"
+        && (BinStatuses.IsServiceable(h.BinStatus)
+            || (h.PendingContainers >= 1 && WaitlistDensity.CanAllocateSuburb(h.Suburb)));
+
+    if (eligibleForOnDemand)
+    {
+        try
+        {
+            // Pass CancellationToken.None so a client disconnect never interrupts
+            // the pass or strands the city-wide run-generation lease.
+            var (acquired, _) = await runGen.TriggerNowAsync(CancellationToken.None);
+            dispatchTriggered = acquired;
+        }
+        catch
+        {
+            /* background pass will pick it up cleanly */
+        }
+    }
+
+    // Report actual cluster & CalculateRate readiness directly from the run holding
+    // this household's bin (if any), rather than an optimistic BaseCents estimate.
+    var myBinIds = await db.Bins.AsNoTracking()
+        .Where(b => b.HouseholdId == id)
+        .Select(b => b.Id)
+        .ToListAsync(CancellationToken.None);
+
+    var activeRun = myBinIds.Count == 0
+        ? null
+        : await db.Runs.AsNoTracking()
+            .Include(r => r.Stops)
+            .Where(r => RunLifecycle.HoldsBin.Contains(r.Status)
+                     && r.Stops.Any(s => myBinIds.Contains(s.BinId)))
+            .OrderByDescending(r => r.CreatedAt)
+            .FirstOrDefaultAsync(CancellationToken.None);
+
+    if (activeRun is not null)
+    {
+        var effectiveRate = Math.Max(1, activeRun.PerContainerCents);
+        var actualRunReady = activeRun.Status is "available" or "claimed" or "in_progress" or "delivering";
+        return Results.Ok(new
+        {
+            h.Id,
+            h.BinIsOut,
+            binIsFull = h.BinIsOut,
+            h.BinIsOutAt,
+            flaggedAt = h.BinIsOutAt,
+            removedFromUnclaimedRuns = 0,
+            nearbyOptedInHouseholds = activeRun.Stops.Count,
+            nearbyOptedInContainers = activeRun.EstimatedContainers,
+            targetContainers = Math.Max(1, (int)Math.Ceiling(minPayoutCents / (double)effectiveRate)),
+            estimatedRunPayoutCents = activeRun.EstimatedPayoutCents,
+            minPayoutCents,
+            runReady = actualRunReady,
+            dispatchTriggered,
+        });
+    }
+
+    // Fallback when no run yet holds this bin (e.g. 0 containers scanned or no depot seeded):
+    // count only free (not already held in another run) opted-in homes within 3 km and use
+    // conservative FloorCents so readiness is never overstated.
+    var heldBinIds = await db.RunStops.AsNoTracking()
+        .Where(s => RunLifecycle.HoldsBin.Contains(s.Run.Status))
+        .Select(s => s.BinId)
+        .Distinct()
+        .ToListAsync(CancellationToken.None);
+    var heldHhIds = heldBinIds.Count == 0
+        ? new HashSet<Guid>()
+        : (await db.Bins.AsNoTracking()
+            .Where(b => heldBinIds.Contains(b.Id) && b.HouseholdId.HasValue)
+            .Select(b => b.HouseholdId!.Value)
+            .Distinct()
+            .ToListAsync(CancellationToken.None)).ToHashSet();
 
     var optedInRows = await db.Households.AsNoTracking()
         .Where(x => x.BinIsOut && x.Type != "unit_complex")
         .Select(x => new { x.Id, x.Suburb, x.Address, x.Street, x.Lat, x.Lng, x.PendingContainers })
-        .ToListAsync(ct);
+        .ToListAsync(CancellationToken.None);
 
     var hasCoords = RunCluster.HasValidCoords(h.Lat, h.Lng);
     var canonicalMine = BinDayService.CanonicalSuburb(h.Suburb);
@@ -2113,6 +2293,7 @@ static async Task<IResult> SetHouseholdPickupOptInAsync(
 
     foreach (var row in optedInRows)
     {
+        if (row.Id != h.Id && heldHhIds.Contains(row.Id)) continue;
         var isNearby = row.Id == h.Id
             || (hasCoords && RunCluster.HasValidCoords(row.Lat, row.Lng)
                 && RunCluster.HaversineKm(h.Lat, h.Lng, row.Lat, row.Lng) <= RunCluster.ProximityRadiusKm)
@@ -2127,31 +2308,8 @@ static async Task<IResult> SetHouseholdPickupOptInAsync(
         nearbyContainers += Math.Max(0, row.PendingContainers);
     }
 
-    var estimatedRunPayoutCents = nearbyContainers * baseRateCents;
-    var runReady = estimatedRunPayoutCents >= minPayoutCents;
-    var dispatchTriggered = false;
-
-    if (req.Out && h.Type != "unit_complex" && (BinStatuses.IsServiceable(h.BinStatus) || (h.PendingContainers >= 1 && WaitlistDensity.CanAllocateSuburb(h.Suburb))))
-    {
-        var hasOpenNearbyRun = hasCoords && (await db.Runs.AsNoTracking()
-            .Where(r => RunLifecycle.Unclaimed.Contains(r.Status) && r.ExpiresAt > DateTime.UtcNow)
-            .Select(r => new { r.CentroidLat, r.CentroidLng })
-            .ToListAsync(ct))
-            .Any(r => RunCluster.HaversineKm(h.Lat, h.Lng, r.CentroidLat, r.CentroidLng) <= 5.0);
-
-        if (runReady || hasOpenNearbyRun)
-        {
-            try
-            {
-                var (acquired, _) = await runGen.TriggerNowAsync(ct);
-                dispatchTriggered = acquired;
-            }
-            catch
-            {
-                /* background pass will pick it up cleanly */
-            }
-        }
-    }
+    var conservativeRateCents = Math.Max(1, activePricing.FloorCents);
+    var estimatedRunPayoutCents = nearbyContainers * conservativeRateCents;
 
     return Results.Ok(new
     {
@@ -2160,12 +2318,13 @@ static async Task<IResult> SetHouseholdPickupOptInAsync(
         binIsFull = h.BinIsOut,
         h.BinIsOutAt,
         flaggedAt = h.BinIsOutAt,
+        removedFromUnclaimedRuns = 0,
         nearbyOptedInHouseholds = nearbyHouseholds,
         nearbyOptedInContainers = nearbyContainers,
-        targetContainers = Math.Max(1, (int)Math.Ceiling(minPayoutCents / (double)baseRateCents)),
+        targetContainers = Math.Max(1, (int)Math.Ceiling(minPayoutCents / (double)conservativeRateCents)),
         estimatedRunPayoutCents,
         minPayoutCents,
-        runReady,
+        runReady = false,
         dispatchTriggered,
     });
 }

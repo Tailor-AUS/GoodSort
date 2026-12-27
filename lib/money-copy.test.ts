@@ -217,10 +217,10 @@ test("a legacy BRISBANE row is treated as needing a suburb, not as complete", ()
     residentialNeedsStreet({ type: "residential", suburb: "MOOROOKA", councilCollectionDay: 3 }),
     false,
   );
-  // A real suburb with no collection day is still incomplete.
+  // On-demand opt-in model: a real canonical suburb is complete even with no weekly council collection day.
   assert.equal(
     residentialNeedsStreet({ type: "residential", suburb: "MOOROOKA", councilCollectionDay: null }),
-    true,
+    false,
   );
   // Buildings do not unlock, so they are never "missing a street".
   assert.equal(

@@ -230,5 +230,82 @@ public class Pass47OnDemandUberTests : IDisposable
         Assert.Equal(3, overview.GetProperty("stats").GetProperty("optedInHouseholds").GetInt32());
         Assert.Equal(1050, overview.GetProperty("stats").GetProperty("optedInContainers").GetInt32());
         Assert.Equal(1, overview.GetProperty("stats").GetProperty("availableRunsCount").GetInt32());
+
+        // 6. Legacy duplicate physical street address (seeded directly at 12 Beaudesert Rd) opting in
+        //    must NEVER spawn a second run or duplicate stop across open runs!
+        using (var dupSeed = _factory.Services.CreateScope())
+        {
+            var db = dupSeed.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            var dupHh = new Household
+            {
+                Name = "Moorooka Duplicate",
+                Address = "12 Beaudesert Rd, Moorooka QLD 4105",
+                Suburb = "MOOROOKA",
+                Street = "BEAUDESERT RD",
+                Lat = -27.5300,
+                Lng = 153.0250,
+                Type = "residential",
+                BinStatus = BinStatuses.Waitlisted,
+                BinIsOut = true,
+                BinIsOutAt = DateTime.UtcNow,
+                PendingContainers = 350,
+                PendingValueCents = 350 * HouseholdCredit.CentsPerContainer,
+                AccessConsent = true,
+            };
+            db.Households.Add(dupHh);
+            db.Bins.Add(new Bin
+            {
+                Code = "GS-DUP47",
+                Name = dupHh.Name,
+                Address = dupHh.Address,
+                HouseholdId = dupHh.Id,
+                Lat = dupHh.Lat,
+                Lng = dupHh.Lng,
+                PendingContainers = 350,
+                PendingValueCents = 350 * HouseholdCredit.CentsPerContainer,
+                Materials = new MaterialBreakdown { Aluminium = 350 },
+            });
+            await db.SaveChangesAsync();
+            var runGen = dupSeed.ServiceProvider.GetRequiredService<RunGenerationService>();
+            await runGen.TriggerNowAsync(CancellationToken.None);
+        }
+        using (var dupCheck = _factory.Services.CreateScope())
+        {
+            var db = dupCheck.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            var activeRuns = await db.Runs.Include(r => r.Stops)
+                .Where(r => RunLifecycle.HoldsBin.Contains(r.Status))
+                .ToListAsync();
+            var onlyRun = Assert.Single(activeRuns);
+            Assert.Equal(3, onlyRun.Stops.Count);
+        }
+
+        // 7. Cancelling an opt-in removes the stop from the unclaimed run, updates AreaName & count,
+        //    and demotes or expires the run cleanly so no Runner is dispatched to a cancelled kerb!
+        var cancel1 = await moorooka.Client.PostAsJsonAsync($"/api/households/{moorooka.HouseholdId}/bin-out", new { @out = false });
+        Assert.Equal(HttpStatusCode.OK, cancel1.StatusCode);
+        var cancel1Json = await cancel1.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(cancel1Json.GetProperty("binIsOut").GetBoolean());
+        Assert.Equal(1, cancel1Json.GetProperty("removedFromUnclaimedRuns").GetInt32());
+
+        using (var afterCancel1 = _factory.Services.CreateScope())
+        {
+            var db = afterCancel1.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            var run = await db.Runs.Include(r => r.Stops).FirstAsync(r => r.Id == runId);
+            Assert.Equal(2, run.Stops.Count);
+            Assert.Equal(650, run.EstimatedContainers);
+            Assert.DoesNotContain("Moorooka", run.AreaName);
+        }
+
+        // Cancelling the remaining two stops expires the unclaimed run completely
+        Assert.Equal(HttpStatusCode.OK, (await annerley.Client.PostAsJsonAsync($"/api/households/{annerley.HouseholdId}/bin-out", new { @out = false })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await tarragindi.Client.PostAsJsonAsync($"/api/households/{tarragindi.HouseholdId}/bin-out", new { @out = false })).StatusCode);
+
+        using (var afterAllCancel = _factory.Services.CreateScope())
+        {
+            var db = afterAllCancel.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            var run = await db.Runs.Include(r => r.Stops).FirstAsync(r => r.Id == runId);
+            Assert.Equal("expired", run.Status);
+            Assert.Empty(run.Stops);
+        }
     }
 }

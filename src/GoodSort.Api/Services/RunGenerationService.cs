@@ -81,8 +81,9 @@ public class RunGenerationService : BackgroundService
         finally
         {
             // Hand it back rather than making the next pass wait out
-            // the whole TTL. Expiry remains the real safety net.
-            await SingletonLease.Release(db, LeaseName, ct: ct);
+            // the whole TTL. Use CancellationToken.None so a client disconnect
+            // or cancellation never strands the city-wide lease for 60 minutes.
+            await SingletonLease.Release(db, LeaseName, ct: CancellationToken.None);
         }
     }
 
@@ -155,12 +156,15 @@ public class RunGenerationService : BackgroundService
         int minPayoutCents,
         bool forcePilotCollecting = false)
     {
-        // Find all bins with pending containers NOT already in an active run
+        // Find all bins with pending containers NOT already in an active run,
+        // and collect every physical street address already held by ANY active/open run
+        // so duplicate accounts at the same house can never spawn a second stop in another run.
         var activeBinIds = await db.RunStops
             .Where(s => RunLifecycle.HoldsBin.Contains(s.Run.Status))
             .Select(s => s.BinId)
             .Distinct()
             .ToListAsync();
+        var activeRunHouseKeys = await LoadActiveRunHouseKeysAsync(db, activeBinIds);
 
         var excludedHouseholds = await db.Households
             .Where(h => (h.BinStatus == BinStatuses.Waitlisted || h.BinStatus == BinStatuses.Allocated)
@@ -259,11 +263,12 @@ public class RunGenerationService : BackgroundService
             clusters.Add((cluster, ExtractSuburb(cluster[0].Address)));
         }
 
+        var seenHouseKeys = new HashSet<string>(activeRunHouseKeys, StringComparer.OrdinalIgnoreCase);
         foreach (var (rawCluster, areaName) in clusters)
         {
-            // Deduplicate stops by physical street address so duplicate accounts at one house
-            // never dispatch a Runner to 3 identical stops at the same gate.
-            var seenHouseKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Deduplicate stops by physical street address across both existing active/open
+            // runs and this pass's newly formed clusters so duplicate accounts at one house
+            // never dispatch a Runner to identical stops at the same gate.
             var cluster = new List<Bin>();
             foreach (var bin in rawCluster)
             {
@@ -426,15 +431,10 @@ public class RunGenerationService : BackgroundService
                 .Where(h => existingStopHhIds.Contains(h.Id))
                 .ToDictionaryAsync(h => h.Id);
 
-        var runHouseKeys = openRuns.ToDictionary(
-            r => r.Id,
-            r => r.Stops
-                .Select(s => existingStopBins.TryGetValue(s.BinId, out var hid) && hid.HasValue && existingStopHhs.TryGetValue(hid.Value, out var shh)
-                    ? WaitlistJoin.PhysicalHouseKey(shh.Suburb, shh.Address, shh.Street)
-                    : null)
-                .Where(k => k is not null)
-                .Select(k => k!)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase));
+        // Deduplicate physical addresses globally across ALL active/open runs (HoldsBin),
+        // not just the single nearest run, so a second account at an already-scheduled address
+        // never slips into another run.
+        var activeRunHouseKeys = await LoadActiveRunHouseKeysAsync(db, activeBinIds);
 
         var touchedRuns = new HashSet<Run>();
         var absorbed = 0;
@@ -454,7 +454,7 @@ public class RunGenerationService : BackgroundService
             if (nearestRun is null) continue;
 
             var houseKey = WaitlistJoin.PhysicalHouseKey(hh.Suburb, hh.Address, hh.Street);
-            if (houseKey is not null && runHouseKeys.TryGetValue(nearestRun.Run.Id, out var keys) && !keys.Add(houseKey))
+            if (houseKey is not null && !activeRunHouseKeys.Add(houseKey))
                 continue;
 
             var addedContainers = HouseholdCredit.EstimatedContainers(bin.PendingContainers);
@@ -482,6 +482,8 @@ public class RunGenerationService : BackgroundService
             };
             db.RunStops.Add(newStop);
             nearestRun.Run.Stops.Add(newStop);
+            existingStopBins[bin.Id] = hh.Id;
+            existingStopHhs[hh.Id] = hh;
 
             nearestRun.Run.EstimatedContainers += addedContainers;
             nearestRun.Run.EstimatedDurationMin += 1; // +1 min for the extra stop
@@ -508,6 +510,19 @@ public class RunGenerationService : BackgroundService
 
         foreach (var run in touchedRuns)
         {
+            var stopSuburbs = run.Stops
+                .Select(s => existingStopBins.TryGetValue(s.BinId, out var hid)
+                    && hid.HasValue
+                    && existingStopHhs.TryGetValue(hid.Value, out var shh)
+                        ? (Suburb: shh.Suburb, Containers: s.EstimatedContainers)
+                        : (Suburb: (string?)null, Containers: 0))
+                .Where(x => BinDayService.CanonicalSuburb(x.Suburb) is not null)
+                .ToList();
+            if (stopSuburbs.Count > 0)
+            {
+                run.AreaName = RunCluster.ProximityAreaName(stopSuburbs, x => x.Suburb, x => x.Containers);
+            }
+
             var result = await pricing.CalculateRate(run);
             run.PerContainerCents = result.PerContainerCents;
             run.EstimatedPayoutCents = result.EstimatedPayoutCents;
@@ -521,6 +536,26 @@ public class RunGenerationService : BackgroundService
 
         if (absorbed > 0)
             await db.SaveChangesAsync();
+    }
+
+    private static async Task<HashSet<string>> LoadActiveRunHouseKeysAsync(GoodSortDbContext db, List<Guid> activeBinIds)
+    {
+        if (activeBinIds.Count == 0) return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var activeHhIds = await db.Bins.AsNoTracking()
+            .Where(b => activeBinIds.Contains(b.Id) && b.HouseholdId.HasValue)
+            .Select(b => b.HouseholdId!.Value)
+            .Distinct()
+            .ToListAsync();
+        if (activeHhIds.Count == 0) return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var activeHhs = await db.Households.AsNoTracking()
+            .Where(h => activeHhIds.Contains(h.Id))
+            .Select(h => new { h.Suburb, h.Address, h.Street })
+            .ToListAsync();
+        return activeHhs
+            .Select(h => WaitlistJoin.PhysicalHouseKey(h.Suburb, h.Address, h.Street))
+            .Where(k => k is not null)
+            .Select(k => k!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     private static double EstimateRouteDistance(List<Bin> bins, Depot dropPoint)
