@@ -162,25 +162,29 @@ public class RunGenerationService : BackgroundService
             .Distinct()
             .ToListAsync();
 
-        var notServiceable = await db.Households
-            .Where(h => h.BinStatus == BinStatuses.Waitlisted || h.BinStatus == BinStatuses.Allocated)
+        var excludedHouseholds = await db.Households
+            .Where(h => (h.BinStatus == BinStatuses.Waitlisted || h.BinStatus == BinStatuses.Allocated)
+                        && !(h.BinIsOut && h.PendingContainers >= 1 && h.Type != "unit_complex"))
             .Select(h => h.Id)
             .ToListAsync();
 
         var candidates = await db.Bins
             .Where(b => b.Status == "active"
                      && !activeBinIds.Contains(b.Id)
-                     && (b.HouseholdId == null || !notServiceable.Contains(b.HouseholdId.Value)))
+                     && (b.HouseholdId == null || !excludedHouseholds.Contains(b.HouseholdId.Value)))
             .ToListAsync();
         var householdIds = candidates.Where(b => b.HouseholdId.HasValue).Select(b => b.HouseholdId!.Value).Distinct().ToList();
         var households = await db.Households
             .Where(h => householdIds.Contains(h.Id))
             .ToDictionaryAsync(h => h.Id);
 
-        // Suburb-level readiness: households that have NOT explicitly placed bags on the kerb
-        // (BinIsOut == false) are only bundled into a new run once their suburb pool reaches
-        // WaitlistDensity.LiveThreshold (1,000 containers) across >= MinHouseholdsForRun (3)
-        // distinct physical street addresses. Households with BinIsOut == true are ready now.
+        // On-demand opt-in readiness (Uber model):
+        // - Any residential household that explicitly opted in ("Request Pickup", BinIsOut == true)
+        //   with at least 1 scanned container and a canonical suburb joins a 3 km proximity cluster
+        //   immediately — no weekly council bin schedule or manual suburb-waitlist flip required.
+        // - Households that have NOT opted in (BinIsOut == false) only enter a run if serviceable
+        //   and their suburb pool reached WaitlistDensity.LiveThreshold (1,000 cans across >=3 homes)
+        //   or an admin triggered a pilot pass (forcePilotCollecting == true).
         var allSuburbRows = await db.Households.AsNoTracking()
             .Where(h => h.Type != "unit_complex" && h.Suburb != null)
             .Select(h => new { h.Id, h.Suburb, h.Address, h.Street, h.PendingContainers })
@@ -203,8 +207,15 @@ public class RunGenerationService : BackgroundService
             {
                 if (b.HouseholdId is null) return b.PendingContainers >= 1;
                 if (!households.TryGetValue(b.HouseholdId.Value, out var hh)) return false;
-                if (!BinStatuses.IsServiceable(hh.BinStatus)) return false;
-                if (hh.BinIsOut) return true;
+                var isServiceable = BinStatuses.IsServiceable(hh.BinStatus);
+                var isUnitComplex = string.Equals(hh.Type, "unit_complex", StringComparison.OrdinalIgnoreCase);
+                if (hh.BinIsOut && !isUnitComplex)
+                {
+                    if (isServiceable) return true;
+                    return Math.Max(b.PendingContainers, hh.PendingContainers) >= 1
+                        && WaitlistDensity.CanAllocateSuburb(hh.Suburb);
+                }
+                if (!isServiceable) return false;
                 if (forcePilotCollecting) return b.PendingContainers >= 1 || hh.PendingContainers >= 1;
                 var canonSuburb = BinDayService.CanonicalSuburb(hh.Suburb);
                 return b.PendingContainers >= 1 && canonSuburb is not null && dispatchableSuburbs.Contains(canonSuburb);
@@ -218,13 +229,15 @@ public class RunGenerationService : BackgroundService
         if (dropPoint == null) return;
 
         var clusters = new List<(List<Bin> Bins, string Area)>();
-        foreach (var group in RunCluster.GroupByStreet(
+        foreach (var (groupBins, areaName) in RunCluster.ClusterByProximity(
             readyBins.Where(b => b.HouseholdId.HasValue),
+            b => RunCluster.HasValidCoords(b.Lat, b.Lng) ? b.Lat : households[b.HouseholdId!.Value].Lat,
+            b => RunCluster.HasValidCoords(b.Lat, b.Lng) ? b.Lng : households[b.HouseholdId!.Value].Lng,
             b => households[b.HouseholdId!.Value].Suburb,
-            b => households[b.HouseholdId!.Value].CouncilCollectionDay))
+            b => HouseholdCredit.EstimatedContainers(b.PendingContainers),
+            RunCluster.ProximityRadiusKm))
         {
-            var hh = households[group[0].HouseholdId!.Value];
-            clusters.Add((group.ToList(), RunCluster.AreaName(hh.Suburb, hh.CouncilCollectionDay)));
+            clusters.Add((groupBins, areaName));
         }
 
         var publicBins = readyBins.Where(b => b.HouseholdId is null).ToList();
@@ -383,8 +396,14 @@ public class RunGenerationService : BackgroundService
         var fullHouseholdIds = fullBins.Select(b => b.HouseholdId!.Value).ToList();
         var flaggedHouseholds = await db.Households
             .Where(h => fullHouseholdIds.Contains(h.Id) && h.BinIsOut
-                     && BinStatuses.Serviceable.Contains(h.BinStatus))
+                     && h.Type != "unit_complex"
+                     && (BinStatuses.Serviceable.Contains(h.BinStatus)
+                         || (h.PendingContainers >= 1 && h.Suburb != null)))
             .ToListAsync();
+
+        flaggedHouseholds = flaggedHouseholds
+            .Where(h => BinStatuses.IsServiceable(h.BinStatus) || WaitlistDensity.CanAllocateSuburb(h.Suburb))
+            .ToList();
 
         if (flaggedHouseholds.Count == 0) return;
 
@@ -394,12 +413,36 @@ public class RunGenerationService : BackgroundService
             .Where(r => RunLifecycle.Unclaimed.Contains(r.Status))
             .ToListAsync();
 
+        var existingStopBinIds = openRuns.SelectMany(r => r.Stops.Select(s => s.BinId)).Distinct().ToList();
+        var existingStopBins = existingStopBinIds.Count == 0
+            ? new Dictionary<Guid, Guid?>()
+            : await db.Bins.AsNoTracking()
+                .Where(b => existingStopBinIds.Contains(b.Id))
+                .ToDictionaryAsync(b => b.Id, b => b.HouseholdId);
+        var existingStopHhIds = existingStopBins.Values.Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToList();
+        var existingStopHhs = existingStopHhIds.Count == 0
+            ? new Dictionary<Guid, Household>()
+            : await db.Households.AsNoTracking()
+                .Where(h => existingStopHhIds.Contains(h.Id))
+                .ToDictionaryAsync(h => h.Id);
+
+        var runHouseKeys = openRuns.ToDictionary(
+            r => r.Id,
+            r => r.Stops
+                .Select(s => existingStopBins.TryGetValue(s.BinId, out var hid) && hid.HasValue && existingStopHhs.TryGetValue(hid.Value, out var shh)
+                    ? WaitlistJoin.PhysicalHouseKey(shh.Suburb, shh.Address, shh.Street)
+                    : null)
+                .Where(k => k is not null)
+                .Select(k => k!)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase));
+
         var touchedRuns = new HashSet<Run>();
         var absorbed = 0;
         foreach (var hh in flaggedHouseholds)
         {
             var bin = fullBins.FirstOrDefault(b => b.HouseholdId == hh.Id);
             if (bin is null) continue;
+            if (!RunCluster.HasValidCoords(hh.Lat, hh.Lng)) continue;
 
             // Find the nearest open run within 5km
             var nearestRun = openRuns
@@ -409,6 +452,10 @@ public class RunGenerationService : BackgroundService
                 .FirstOrDefault();
 
             if (nearestRun is null) continue;
+
+            var houseKey = WaitlistJoin.PhysicalHouseKey(hh.Suburb, hh.Address, hh.Street);
+            if (houseKey is not null && runHouseKeys.TryGetValue(nearestRun.Run.Id, out var keys) && !keys.Add(houseKey))
+                continue;
 
             var addedContainers = HouseholdCredit.EstimatedContainers(bin.PendingContainers);
 

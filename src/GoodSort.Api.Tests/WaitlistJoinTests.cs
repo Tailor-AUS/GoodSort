@@ -14,8 +14,12 @@ public class WaitlistJoinTests
         => Assert.NotNull(WaitlistJoin.RejectCreate(House("BRISBANE", 5, consent: true)));
 
     [Fact]
-    public void Rejects_missing_day()
-        => Assert.NotNull(WaitlistJoin.RejectCreate(House("MOOROOKA", null, consent: true)));
+    public void Accepts_optional_null_day_and_rejects_out_of_range_day()
+    {
+        Assert.Null(WaitlistJoin.RejectCreate(House("MOOROOKA", null, consent: true)));
+        Assert.NotNull(WaitlistJoin.RejectCreate(House("MOOROOKA", -1, consent: true)));
+        Assert.NotNull(WaitlistJoin.RejectCreate(House("MOOROOKA", 7, consent: true)));
+    }
 
     [Fact]
     public void Rejects_without_consent()

@@ -1851,7 +1851,7 @@ var waitlistEvents = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     "waitlist_cta",
     "scan_camera_opened", "scan_captured", "scan_credited", "first_scan_credited",
     "otp_sent", "otp_verified", "household_joined", "payout_details_saved",
-    "bag_tagged", "flyer_printed",
+    "bag_tagged", "flyer_printed", "pickup_requested", "pickup_cancelled",
     "invite_whatsapp", "invite_sms", "invite_share", "invite_landed", "campaign_landed", "suburb_picked",
     "bin_day_looked_up",
     "points_swap_voted", "cash_payout_selected",
@@ -2032,8 +2032,8 @@ app.MapGet("/api/households/{id:guid}/next-pickup", async (HttpContext ctx, Guid
     var h = await db.Households.FindAsync(id);
     if (h is null) return Results.NotFound();
     if (!await CallerCanAccessHousehold(ctx, id, db)) return Results.Forbid();
-    if (h.Type == "unit_complex" || h.CouncilCollectionDay is null)
-        return Results.Ok(new { nextPickup = (string?)null, confirmed = false, binStatus = h.BinStatus, reason = "Not a residential household with a council collection day set." });
+    if (h.Type == "unit_complex")
+        return Results.Ok(new { nextPickup = (string?)null, confirmed = false, binStatus = h.BinStatus, binIsOut = h.BinIsOut, reason = "Whole-building common-area pickups are phase 2." });
 
     var utcNow = DateTime.UtcNow;
     var hhBinIds = await db.Bins.AsNoTracking()
@@ -2059,44 +2059,123 @@ app.MapGet("/api/households/{id:guid}/next-pickup", async (HttpContext ctx, Guid
     {
         nextPickup = activeLocalDate,
         confirmed,
+        activeRunStatus = activeRun?.Status,
+        binIsOut = h.BinIsOut,
         councilDay = h.CouncilCollectionDay,
-        runnerDay = (h.CouncilCollectionDay.Value + 6) % 7,
+        runnerDay = h.CouncilCollectionDay.HasValue ? (h.CouncilCollectionDay.Value + 6) % 7 : (int?)null,
         councilArea = h.CouncilArea,
         usesDivider = h.UsesDivider,
         binStatus = h.BinStatus,
         reason = confirmed
-            ? "Active Good Sort run in progress for your suburb — place your QR-tagged sorted bags on the kerb."
-            : BinStatuses.IsServiceable(h.BinStatus)
-                ? "Keep sorting into your 4 home bags. We'll email you to bag out when a Runner claims your suburb run."
-                : "Scan eligible containers for 8¢. A volume run unlocks when your suburb hits about 1,000 scanned containers.",
+            ? "Active Good Sort run open for your area — leave your QR-tagged sorted bags on the kerb."
+            : h.BinIsOut
+                ? "Pickup requested — pooling with nearby opted-in homes for the next local Runner dispatch."
+                : "No weekly bin schedule — scan containers for 8¢ and tap Request Pickup whenever your bags are full.",
     });
 }).RequireAuthorization();
 
-// ── Household: toggle "bin is out / bin is full" ──
-// Purple TGS bin: household marks the bin full so a runner can collect it.
-// The RunGenerationService absorbs full-bin households into nearby runs.
-app.MapPost("/api/households/{id:guid}/bin-full", async (HttpContext ctx, Guid id, BinOutRequest req, GoodSortDbContext db) =>
+// ── Household: On-demand pickup opt-in ("Request Pickup" / "Bags on kerb") ──
+// No weekly bin schedules: households opt in whenever their sorted bags are full.
+// Nearby opted-in homes within 3 km pool automatically into a Runner run once
+// combined payout crosses the minimum threshold.
+static async Task<IResult> SetHouseholdPickupOptInAsync(
+    HttpContext ctx,
+    Guid id,
+    BinOutRequest req,
+    GoodSortDbContext db,
+    IConfiguration cfg,
+    PricingService pricing,
+    RunGenerationService runGen,
+    CancellationToken ct)
 {
-    var h = await db.Households.FindAsync(id);
+    var h = await db.Households.FindAsync([id], ct);
     if (h is null) return Results.NotFound();
     if (!await CallerCanAccessHousehold(ctx, id, db)) return Results.Forbid();
-    h.BinIsOut = req.Out; // reusing the field — BinIsOut = "bin is full, ready for pickup"
-    h.BinIsOutAt = req.Out ? DateTime.UtcNow : null;
-    await db.SaveChangesAsync();
-    return Results.Ok(new { h.Id, binIsFull = h.BinIsOut, flaggedAt = h.BinIsOutAt });
-}).RequireAuthorization();
 
-// Legacy endpoint alias
-app.MapPost("/api/households/{id:guid}/bin-out", async (HttpContext ctx, Guid id, BinOutRequest req, GoodSortDbContext db) =>
-{
-    var h = await db.Households.FindAsync(id);
-    if (h is null) return Results.NotFound();
-    if (!await CallerCanAccessHousehold(ctx, id, db)) return Results.Forbid();
     h.BinIsOut = req.Out;
     h.BinIsOutAt = req.Out ? DateTime.UtcNow : null;
-    await db.SaveChangesAsync();
-    return Results.Ok(new { h.Id, h.BinIsOut, h.BinIsOutAt });
-}).RequireAuthorization();
+    await db.SaveChangesAsync(ct);
+
+    var activePricing = await pricing.GetActiveConfig();
+    var baseRateCents = Math.Max(1, activePricing.BaseCents);
+    var minPayoutCents = RunGenerationService.ResolveMinPayoutCents(cfg);
+
+    var optedInRows = await db.Households.AsNoTracking()
+        .Where(x => x.BinIsOut && x.Type != "unit_complex")
+        .Select(x => new { x.Id, x.Suburb, x.Address, x.Street, x.Lat, x.Lng, x.PendingContainers })
+        .ToListAsync(ct);
+
+    var hasCoords = RunCluster.HasValidCoords(h.Lat, h.Lng);
+    var canonicalMine = BinDayService.CanonicalSuburb(h.Suburb);
+    var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    var nearbyHouseholds = 0;
+    var nearbyContainers = 0;
+
+    foreach (var row in optedInRows)
+    {
+        var isNearby = row.Id == h.Id
+            || (hasCoords && RunCluster.HasValidCoords(row.Lat, row.Lng)
+                && RunCluster.HaversineKm(h.Lat, h.Lng, row.Lat, row.Lng) <= RunCluster.ProximityRadiusKm)
+            || (!hasCoords && canonicalMine is not null
+                && string.Equals(BinDayService.CanonicalSuburb(row.Suburb), canonicalMine, StringComparison.OrdinalIgnoreCase));
+        if (!isNearby) continue;
+
+        var key = WaitlistJoin.PhysicalHouseKey(row.Suburb, row.Address, row.Street) ?? row.Id.ToString("N");
+        if (!seenKeys.Add(key)) continue;
+
+        nearbyHouseholds++;
+        nearbyContainers += Math.Max(0, row.PendingContainers);
+    }
+
+    var estimatedRunPayoutCents = nearbyContainers * baseRateCents;
+    var runReady = estimatedRunPayoutCents >= minPayoutCents;
+    var dispatchTriggered = false;
+
+    if (req.Out && h.Type != "unit_complex" && (BinStatuses.IsServiceable(h.BinStatus) || (h.PendingContainers >= 1 && WaitlistDensity.CanAllocateSuburb(h.Suburb))))
+    {
+        var hasOpenNearbyRun = hasCoords && (await db.Runs.AsNoTracking()
+            .Where(r => RunLifecycle.Unclaimed.Contains(r.Status) && r.ExpiresAt > DateTime.UtcNow)
+            .Select(r => new { r.CentroidLat, r.CentroidLng })
+            .ToListAsync(ct))
+            .Any(r => RunCluster.HaversineKm(h.Lat, h.Lng, r.CentroidLat, r.CentroidLng) <= 5.0);
+
+        if (runReady || hasOpenNearbyRun)
+        {
+            try
+            {
+                var (acquired, _) = await runGen.TriggerNowAsync(ct);
+                dispatchTriggered = acquired;
+            }
+            catch
+            {
+                /* background pass will pick it up cleanly */
+            }
+        }
+    }
+
+    return Results.Ok(new
+    {
+        h.Id,
+        h.BinIsOut,
+        binIsFull = h.BinIsOut,
+        h.BinIsOutAt,
+        flaggedAt = h.BinIsOutAt,
+        nearbyOptedInHouseholds = nearbyHouseholds,
+        nearbyOptedInContainers = nearbyContainers,
+        targetContainers = Math.Max(1, (int)Math.Ceiling(minPayoutCents / (double)baseRateCents)),
+        estimatedRunPayoutCents,
+        minPayoutCents,
+        runReady,
+        dispatchTriggered,
+    });
+}
+
+app.MapPost("/api/households/{id:guid}/bin-full", (HttpContext ctx, Guid id, BinOutRequest req, GoodSortDbContext db, IConfiguration cfg, PricingService pricing, RunGenerationService runGen, CancellationToken ct) =>
+    SetHouseholdPickupOptInAsync(ctx, id, req, db, cfg, pricing, runGen, ct)).RequireAuthorization();
+
+// Legacy endpoint alias
+app.MapPost("/api/households/{id:guid}/bin-out", (HttpContext ctx, Guid id, BinOutRequest req, GoodSortDbContext db, IConfiguration cfg, PricingService pricing, RunGenerationService runGen, CancellationToken ct) =>
+    SetHouseholdPickupOptInAsync(ctx, id, req, db, cfg, pricing, runGen, ct)).RequireAuthorization();
 
 // ── Waitlist for unit_complex customers (phase 2) ──
 app.MapPost("/api/waitlist/unit-complex", async (HttpContext ctx, UnitComplexWaitlistRequest req, GoodSortDbContext db, NotificationService notif) =>
@@ -3853,6 +3932,8 @@ app.MapGet("/api/admin/live-feed", async (int? minutes, int? limit, GoodSortDbCo
         "invite_share" => ("cta", "success", "Copied / shared street link"),
         "invite_landed" => ("page", "info", "Landed via neighbour invite"),
         "campaign_landed" => ("page", "success", "Landed from campaign / flyer"),
+        "pickup_requested" => ("cta", "success", "Requested on-demand pickup"),
+        "pickup_cancelled" => ("cta", "info", "Cancelled pickup request"),
         "points_swap_voted" => ("cta", "info", "Voted for points swap"),
         "cash_payout_selected" => ("cta", "info", "Selected 8¢ cash payouts"),
         _ => ("page", "info", name.Replace('_', ' ')),
@@ -4300,8 +4381,10 @@ app.MapGet("/api/admin/pickups/tomorrow", async (GoodSortDbContext db, IConfigur
     var households = await db.Households
         .Include(h => h.Members)
         .Where(h => h.Type != "unit_complex"
-                    && BinStatuses.Serviceable.Contains(h.BinStatus)
-                    && (h.BinIsOut || h.PendingContainers > 0 || activeRunHhIds.Contains(h.Id)))
+                    && ((BinStatuses.Serviceable.Contains(h.BinStatus)
+                            && (h.BinIsOut || h.PendingContainers > 0 || activeRunHhIds.Contains(h.Id)))
+                        || (h.BinIsOut && h.PendingContainers > 0)
+                        || activeRunHhIds.Contains(h.Id)))
         .ToListAsync();
 
     var hhIds = households.Select(h => h.Id).ToHashSet();
@@ -5120,10 +5203,12 @@ app.MapGet("/api/bags/lookup/{code}", async (HttpContext ctx, string code, GoodS
 // Strictly projected to canonical suburb names, ~1.1km rounded suburb centroids,
 // aggregate container/bag counts, and payout rates — NEVER member names, street
 // addresses, or exact household coordinates.
-app.MapGet("/api/marketplace/overview", async (GoodSortDbContext db, IConfiguration cfg) =>
+app.MapGet("/api/marketplace/overview", async (GoodSortDbContext db, IConfiguration cfg, PricingService pricing) =>
 {
     var crpActive = CrpSettlement.IsCrpActive(cfg);
     var activeSorterRate = CrpSettlement.ActiveHouseholdRateCents(cfg);
+    var activePricing = await pricing.GetActiveConfig();
+    var minRunPayoutCents = RunGenerationService.ResolveMinPayoutCents(cfg);
 
     var availableRuns = await db.Runs.AsNoTracking()
         .Include(r => r.Stops)
@@ -5185,6 +5270,8 @@ app.MapGet("/api/marketplace/overview", async (GoodSortDbContext db, IConfigurat
         rp => rp.IsOnline && rp.LastLocationAt != null && rp.LastLocationAt >= onlineCutoff);
     var totalContainersSorted = await db.Profiles.SumAsync(p => p.TotalContainers);
     var totalBagsOnKerb = await db.SortedBags.CountAsync(b => b.Status == "on_kerb");
+    var optedInHouseholds = residentialRows.Count(r => r.BinIsOut);
+    var optedInContainers = residentialRows.Where(r => r.BinIsOut).Sum(r => Math.Max(0, r.PendingContainers));
 
     return Results.Ok(new
     {
@@ -5199,7 +5286,11 @@ app.MapGet("/api/marketplace/overview", async (GoodSortDbContext db, IConfigurat
             launchBonusCents = HouseholdCredit.CentsPerContainer + LaunchBonus.ExtraCentsPerContainer,
             launchBonusCap = LaunchBonus.CapFrom(cfg),
             containerMafiaCents = CrpSettlement.ContainerMafiaCentsPerContainer,
-            runnerTargetCents = CrpSettlement.CrpRunnerTargetCentsPerContainer,
+            runnerTargetCents = activePricing.BaseCents,
+            runnerFloorCents = activePricing.FloorCents,
+            runnerCeilingCents = activePricing.CeilingCents,
+            runnerPlatinumBonusCents = activePricing.PlatinumBonus,
+            minRunPayoutCents,
         },
         stats = new
         {
@@ -5208,6 +5299,8 @@ app.MapGet("/api/marketplace/overview", async (GoodSortDbContext db, IConfigurat
             runnersOnline,
             totalContainersSorted,
             bagsOnKerb = totalBagsOnKerb,
+            optedInHouseholds,
+            optedInContainers,
             availableRunsCount = availableRuns.Count,
             formingSuburbsCount = suburbPools.Count,
         },

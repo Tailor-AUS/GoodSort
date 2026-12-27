@@ -3,18 +3,52 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Car, Mail, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Car, Flame, Mail, MapPin, ShieldCheck, Zap } from "lucide-react";
 import { apiUrl, authHeaders, hasValidToken, persistWaitlistFromUrl, readReferrerId } from "@/lib/config";
 import { track } from "@/lib/analytics";
+import { titleSuburb } from "@/lib/brisbane";
 import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
 import { Logo } from "@/app/components/shared/logo";
 
 type Step = "vehicle" | "auth" | "verify";
 
+interface RunnerDemandSnapshot {
+  rateCard?: {
+    runnerTargetCents?: number;
+    runnerFloorCents?: number;
+    runnerCeilingCents?: number;
+    runnerPlatinumBonusCents?: number;
+    minRunPayoutCents?: number;
+  };
+  stats?: {
+    availableRunsCount?: number;
+    runnersOnline?: number;
+    registeredRunners?: number;
+    optedInHouseholds?: number;
+    optedInContainers?: number;
+    bagsOnKerb?: number;
+  };
+  availableRuns?: Array<{
+    id: string;
+    areaName: string;
+    estimatedContainers: number;
+    perContainerCents: number;
+    estimatedPayoutCents: number;
+    stopCount: number;
+  }>;
+  suburbPools?: Array<{
+    suburb: string;
+    pendingContainers: number;
+    targetContainers: number;
+    estimatedRunnerBountyCents: number;
+  }>;
+}
+
 export default function RunnerSignupPage() {
   const router = useRouter();
   const [step, setStep] = useState<Step>("vehicle");
   const [signedIn, setSignedIn] = useState(false);
+  const [demand, setDemand] = useState<RunnerDemandSnapshot | null>(null);
   const [vehicleType, setVehicleType] = useState("car");
   const [vehicleMake, setVehicleMake] = useState("");
   const [vehicleRego, setVehicleRego] = useState("");
@@ -31,6 +65,12 @@ export default function RunnerSignupPage() {
   useEffect(() => {
     persistWaitlistFromUrl();
     setSignedIn(hasValidToken());
+    fetch(apiUrl("/api/marketplace/overview"), { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d === "object") setDemand(d as RunnerDemandSnapshot);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -295,10 +335,82 @@ export default function RunnerSignupPage() {
           <div className="w-14 h-14 rounded-2xl bg-emerald-400/25 border border-emerald-200/50 flex items-center justify-center mb-4">
             <Car className="w-7 h-7 text-emerald-100" />
           </div>
-          <h1 className="text-2xl font-display font-extrabold text-white glass-text-shadow mb-1">Become a Runner</h1>
-          <p className="text-[13px] text-white/85 leading-relaxed mb-6">
-            Collect pre-sorted bags from the kerb on 1,000-container suburb runs and drop them at a depot we nominate. Target runner payout is <strong>~3¢/container ($30 per 1,000-can run)</strong> — separate from the household 8¢ sorting credit.
+          <h1 className="text-2xl font-display font-extrabold text-white glass-text-shadow mb-1">Drive on demand</h1>
+          <p className="text-[13px] text-white/85 leading-relaxed mb-4">
+            No fixed shifts or weekly bin schedules. Claim dense 3 km Brisbane pickup runs whenever you&apos;re free, scan QR bags from the kerb, and drop at a COEX depot. Target base payout is <strong>~3¢/container ($30 per 1,000-can run)</strong> — separate from the household 8¢ sorting credit.
           </p>
+
+          {/* Live Brisbane Demand & Dynamic Surge Strip */}
+          {(() => {
+            const floorCents = demand?.rateCard?.runnerFloorCents ?? 2;
+            const baseCents = demand?.rateCard?.runnerTargetCents ?? 3;
+            const ceilingCents = demand?.rateCard?.runnerCeilingCents ?? 4;
+            const platBonus = demand?.rateCard?.runnerPlatinumBonusCents ?? 1;
+            const openRuns = demand?.availableRuns ?? [];
+            const optedInHomes = demand?.stats?.optedInHouseholds ?? 0;
+            const runnersOnline = demand?.stats?.runnersOnline ?? 0;
+            const topPools = (demand?.suburbPools ?? []).slice(0, 3);
+            const surgeActive = openRuns.length > runnersOnline;
+            return (
+              <div className="rounded-2xl bg-black/20 border border-white/20 p-3.5 mb-5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-200">
+                    <Zap className="w-3.5 h-3.5" /> Dynamic Runner Pay
+                  </span>
+                  <span className="rounded-full bg-emerald-400/25 border border-emerald-200/40 px-2 py-0.5 text-[11px] font-extrabold text-emerald-100 tabular-nums">
+                    {floorCents}¢–{ceilingCents}¢/can {platBonus > 0 ? `(+${platBonus}¢ Plat)` : ""}
+                  </span>
+                </div>
+                <p className="text-[11px] text-white/80 leading-snug">
+                  Base <strong className="text-white">{baseCents}¢/can (${(baseCents * 10).toFixed(0)} per 1,000-can run)</strong> — surges up toward {ceilingCents}¢ automatically when open pickups outnumber online runners.
+                </p>
+                <div className="grid grid-cols-3 gap-1.5 pt-1 text-center">
+                  <div className="rounded-xl bg-white/10 px-2 py-1.5">
+                    <p className="text-[15px] font-display font-extrabold text-white tabular-nums">{openRuns.length}</p>
+                    <p className="text-[10px] text-white/70">Open runs</p>
+                  </div>
+                  <div className="rounded-xl bg-white/10 px-2 py-1.5">
+                    <p className="text-[15px] font-display font-extrabold text-white tabular-nums">{optedInHomes}</p>
+                    <p className="text-[10px] text-white/70">Opted-in homes</p>
+                  </div>
+                  <div className="rounded-xl bg-white/10 px-2 py-1.5">
+                    <p className="text-[15px] font-display font-extrabold text-white tabular-nums">{runnersOnline}</p>
+                    <p className="text-[10px] text-white/70">Runners online</p>
+                  </div>
+                </div>
+                {openRuns.length > 0 ? (
+                  <div className="space-y-1 pt-1">
+                    {surgeActive && (
+                      <p className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-200">
+                        <Flame className="w-3.5 h-3.5" /> High demand — open bounties ready to claim now:
+                      </p>
+                    )}
+                    {openRuns.slice(0, 2).map((r) => (
+                      <div key={r.id} className="flex items-center justify-between text-[11px] rounded-lg bg-emerald-400/15 border border-emerald-200/30 px-2.5 py-1.5">
+                        <span className="font-semibold text-white truncate">{r.areaName} · {r.stopCount} stop{r.stopCount === 1 ? "" : "s"}</span>
+                        <span className="font-extrabold text-emerald-200 tabular-nums shrink-0 ml-2">
+                          ${(r.estimatedPayoutCents / 100).toFixed(2)} ({r.perContainerCents}¢)
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : topPools.length > 0 ? (
+                  <div className="pt-1 space-y-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-white/65 flex items-center gap-1">
+                      <MapPin className="w-3 h-3 text-emerald-200" /> Forming Brisbane pickup zones
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {topPools.map((p) => (
+                        <span key={p.suburb} className="rounded-full bg-white/12 border border-white/20 px-2.5 py-0.5 text-[11px] text-white/90">
+                          {titleSuburb(p.suburb)} · ${(p.estimatedRunnerBountyCents / 100).toFixed(0)} est.
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })()}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>

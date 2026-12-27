@@ -26,8 +26,10 @@ test("onboard continueFromPlace awaits lookupBinDayOnce before saving residentia
 test("bin-out toggles on /sort and /household only flip state when the API accepts", () => {
   const sortSrc = code(join("app", "sort", "page.tsx"));
   const hhSrc = code(join("app", "household", "page.tsx"));
+  const cardSrc = code(join("app", "components", "shared", "pickup-request-card.tsx"));
   assert.match(sortSrc, /if\s*\(\s*res\?\.ok\s*\)\s*setHousehold\(/, "/sort onBinOut must check res?.ok before flipping binIsOut");
-  assert.match(hhSrc, /if\s*\(\s*res\.ok\s*\)\s*onChange\(next\)/, "/household BinOutToggle must check res.ok before flipping binIsOut");
+  assert.match(hhSrc, /<PickupRequestCard/, "/household must mount PickupRequestCard");
+  assert.match(cardSrc, /if\s*\(\s*!res\.ok\s*\)\s*\{[\s\S]*?return;[\s\S]*?\}\s*const data[\s\S]*?onChange\(next\)/, "PickupRequestCard must reject non-ok API responses before calling onChange(next)");
 });
 
 test("Scanner.capturePhoto bounds frame dimensions and resets quotedCents on retake", () => {

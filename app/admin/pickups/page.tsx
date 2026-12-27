@@ -8,7 +8,7 @@ import { claimRun } from "@/lib/marketplace-api";
 import { buildCourierManifest, computeRunEconomics, type DispatchManifestStop } from "@/lib/dispatch-economics";
 
 interface TomorrowPickups {
-  tomorrowDayOfWeek: number;
+  tomorrowDayOfWeek?: number;
   totalHouseholds: number;
   householdsWithBinOut: number;
   runsCovering: number;
@@ -41,8 +41,6 @@ interface TomorrowPickups {
     stopDetails?: DispatchManifestStop[];
   }>;
 }
-
-const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export default function AdminPickupsPage() {
   const [data, setData] = useState<TomorrowPickups | null>(null);
@@ -253,7 +251,7 @@ export default function AdminPickupsPage() {
             </button>
           </div>
         </div>
-        {data && <p className="text-[13px] text-slate-500 mb-6">{DAY_NAMES[data.tomorrowDayOfWeek] ?? "Unknown"} tomorrow + active kerbside/pilot runs · {data.totalHouseholds} household{data.totalHouseholds === 1 ? "" : "s"}</p>}
+        {data && <p className="text-[13px] text-slate-500 mb-6">On-demand pickup requests &amp; active runs · {data.householdsWithBinOut} opted in · {data.totalHouseholds} household{data.totalHouseholds === 1 ? "" : "s"}</p>}
         {triggerResult && <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-[13px] text-green-700 mb-4">{triggerResult}</div>}
         {err && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-[13px] text-red-700 mb-4">{err}</div>}
 
@@ -262,7 +260,7 @@ export default function AdminPickupsPage() {
             {/* Summary */}
             <div className="grid grid-cols-4 gap-3 mb-6">
               <Stat label="Households" value={data.totalHouseholds} />
-              <Stat label="Bags out" value={data.householdsWithBinOut} good={data.totalHouseholds > 0 && data.householdsWithBinOut === data.totalHouseholds} />
+              <Stat label="Opted in" value={data.householdsWithBinOut} good={data.totalHouseholds > 0 && data.householdsWithBinOut === data.totalHouseholds} />
               <Stat label="Runs claimed" value={`${data.runsClaimed}/${data.runsCovering}`} good={data.runsClaimed === data.runsCovering && data.runsCovering > 0} />
               <Stat label="Uncovered" value={data.householdsUncovered} bad={data.householdsUncovered > 0} />
             </div>

@@ -6,9 +6,10 @@ import { ArrowLeft, Home, Package, Users, Weight, Recycle } from "lucide-react";
 import { apiUrl, authHeaders, hasValidToken, readStoredProfile } from "@/lib/config";
 import { getUserApi } from "@/lib/store-api";
 import { formatCents } from "@/lib/store";
-import { DAY_NAMES, isCollecting, LIVE_VOLUME_THRESHOLD, sameSuburb, streetStatsForViewer, type GrowthSuburb, householdCountsTowardUnlock } from "@/lib/brisbane";
+import { DAY_NAMES, isCollecting, LIVE_VOLUME_THRESHOLD, residentialNeedsStreet, sameSuburb, streetStatsForViewer, type GrowthSuburb, householdCountsTowardUnlock } from "@/lib/brisbane";
 import { WaitlistCard } from "@/app/components/shared/waitlist-card";
 import { CollectionNightCard } from "@/app/components/shared/collection-night-card";
+import { PickupRequestCard } from "@/app/components/shared/pickup-request-card";
 import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
 
 interface HouseholdDetail {
@@ -161,8 +162,14 @@ export default function HouseholdPage() {
               </div>
             )}
 
-            {isCollecting(hh.binStatus) && (
-              <BinOutToggle hh={hh} onChange={(v) => setHh({ ...hh, binIsOut: v })} />
+            {hh.type !== "unit_complex" && !residentialNeedsStreet(hh) && (
+              <PickupRequestCard
+                householdId={hh.id}
+                suburb={hh.suburb}
+                binIsOut={hh.binIsOut}
+                pendingContainers={hh.pendingContainers}
+                onChange={(v) => setHh({ ...hh, binIsOut: v })}
+              />
             )}
 
             <div className="text-slate-900">
@@ -185,7 +192,7 @@ export default function HouseholdPage() {
               </div>
             )}
 
-            {isCollecting(hh.binStatus) && (
+            {(isCollecting(hh.binStatus) || hh.pendingContainers > 0) && (
             <div className="grid grid-cols-2 gap-3 mb-5">
               <Card icon={Package} label="Containers pending" value={String(hh.pendingContainers)} />
               <Card icon={Users} label="Value" value={formatCents(hh.pendingValueCents)} />
@@ -194,7 +201,7 @@ export default function HouseholdPage() {
             </div>
             )}
 
-            {isCollecting(hh.binStatus) && hh.materials && (
+            {(isCollecting(hh.binStatus) || hh.pendingContainers > 0) && hh.materials && (
               <div className="rounded-[24px] liquid-glass p-4 mb-5">
                 <p className="text-[11px] uppercase tracking-wider text-white/75 font-semibold mb-3">By material</p>
                 <div className="grid grid-cols-4 gap-2 text-center">
@@ -234,38 +241,6 @@ function Card({ icon: Icon, label, value }: { icon: React.ElementType; label: st
       <p className="text-xl font-display font-extrabold text-white tabular-nums">{value}</p>
       <p className="text-[10px] uppercase tracking-wider text-white/75 mt-0.5">{label}</p>
     </div>
-  );
-}
-
-function BinOutToggle({ hh, onChange }: { hh: HouseholdDetail; onChange: (v: boolean) => void }) {
-  const [saving, setSaving] = useState(false);
-  async function toggle() {
-    setSaving(true);
-    const next = !hh.binIsOut;
-    try {
-      const res = await fetch(apiUrl(`/api/households/${hh.id}/bin-out`), {
-        method: "POST", headers: authHeaders(),
-        body: JSON.stringify({ out: next }),
-      });
-      if (res.ok) onChange(next);
-    } catch { /* keep previous state when offline */ }
-    finally { setSaving(false); }
-  }
-  return (
-    <button type="button" role="switch" aria-checked={hh.binIsOut} onClick={toggle} disabled={saving}
-      className={`w-full rounded-[24px] p-4 mb-4 flex items-center justify-between transition-all ${hh.binIsOut ? "liquid-glass-emerald" : "liquid-glass"}`}>
-      <div className="text-left pr-3">
-        <p className="text-[14px] font-semibold text-white">
-          {hh.binIsOut ? "Bags on kerb ✓" : "Bag out sorted containers?"}
-        </p>
-        <p className="text-[12px] text-white/80 mt-0.5">
-          {hh.binIsOut ? "Tap to mark bags as back inside." : "Tap once your bags are on the kerb so the runner knows they're ready."}
-        </p>
-      </div>
-      <div className={`w-12 h-6 rounded-full relative transition-colors shrink-0 ${hh.binIsOut ? "bg-emerald-400" : "bg-white/30"}`}>
-        <div className={`w-5 h-5 rounded-full bg-white absolute top-0.5 shadow transition-transform ${hh.binIsOut ? "translate-x-6" : "translate-x-0.5"}`} />
-      </div>
-    </button>
   );
 }
 

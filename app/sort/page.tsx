@@ -222,6 +222,9 @@ export default function SorterApp() {
           household={household}
           nextPickup={nextPickup}
           pickupConfirmed={pickupConfirmed}
+          onBinOutChange={(nextOut) =>
+            setHousehold((prev) => (prev ? { ...prev, binIsOut: nextOut } : prev))
+          }
           onScanPress={() => router.push("/scan")}
           onOpenAccount={() => setShowAccount(true)}
         />

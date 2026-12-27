@@ -42,6 +42,7 @@ import { formatCents, type User } from "@/lib/store";
 import { buildSorterLoyaltySummary, bucketScanMaterial } from "@/lib/sorter-loyalty";
 import { WaitlistCard } from "@/app/components/shared/waitlist-card";
 import { CollectionNightCard } from "@/app/components/shared/collection-night-card";
+import { PickupRequestCard } from "@/app/components/shared/pickup-request-card";
 import { InviteActions } from "@/app/components/shared/invite-actions";
 import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
 import { MemberStatusCard } from "./member-status-card";
@@ -107,6 +108,7 @@ export function WaitlistHome({
   household,
   nextPickup,
   pickupConfirmed,
+  onBinOutChange,
   onScanPress,
   onOpenAccount,
 }: {
@@ -114,6 +116,7 @@ export function WaitlistHome({
   household: HouseholdStatus | null;
   nextPickup: string | null;
   pickupConfirmed?: boolean;
+  onBinOutChange?: (nextOut: boolean) => void;
   onScanPress?: () => void;
   onOpenAccount?: () => void;
 }) {
@@ -341,6 +344,17 @@ export function WaitlistHome({
                 <ScanBarcode className="w-5 h-5" />
               </span>
             </button>
+
+            {/* On-demand Uber-style pickup opt-in (no weekly bin schedule) */}
+            {household && !building && !residentialNeedsStreet(household) && (
+              <PickupRequestCard
+                householdId={household.id}
+                suburb={household.suburb}
+                binIsOut={household.binIsOut}
+                pendingContainers={summary.totalContainers}
+                onChange={(nextOut) => onBinOutChange?.(nextOut)}
+              />
+            )}
 
             {/* Setup prompt if address or PayID still missing */}
             {residentialNeedsStreet(household) ? (

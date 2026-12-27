@@ -1,0 +1,234 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using GoodSort.Api.Data;
+using GoodSort.Api.Data.Entities;
+using GoodSort.Api.Services;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+
+namespace GoodSort.Api.Tests;
+
+/// <summary>
+/// Pins Pass 47 Uber-model on-demand collection ("opt in when you need collection"):
+/// 1. RunCluster.ClusterByProximity merges opted-in stops within 3 km across suburb boundaries
+///    (e.g. Moorooka + Annerley + Tarragindi) without chaining distant suburbs.
+/// 2. Waitlisted residential households that opt in via POST /api/households/{id}/bin-out
+///    pool across suburb lines, auto-dispatch an available Runner run once combined payout
+///    crosses minPayoutCents, and absorb subsequent nearby opted-in homes automatically —
+///    while un-opted-in waitlisted homes are never pulled in.
+/// 3. GET /api/marketplace/overview exposes live dynamic surge bounds + opted-in demand counts
+///    for /runner/signup with zero PII.
+/// 4. GET /api/households/{id}/next-pickup works without a council collection day, and
+///    GET /api/admin/pickups/tomorrow surfaces opted-in homes immediately.
+/// </summary>
+public class Pass47OnDemandUberTests : IDisposable
+{
+    private readonly WebApplicationFactory<Program> _factory;
+    private readonly string _dbName = $"pass47-uber-{Guid.NewGuid():N}";
+
+    public Pass47OnDemandUberTests()
+    {
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment(Environments.Development);
+            builder.UseSetting("ConnectionStrings:goodsortdb", string.Empty);
+            builder.UseSetting("JWT_SECRET", "pass47-test-signing-key-not-a-secret-0123456789");
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<DbContextOptions<GoodSortDbContext>>();
+                services.RemoveAll<GoodSortDbContext>();
+                services.AddDbContext<GoodSortDbContext>(o => o.UseInMemoryDatabase(_dbName));
+                services.RemoveAll<IHostedService>();
+            });
+        });
+    }
+
+    public void Dispose() => _factory.Dispose();
+
+    [Fact]
+    public void ClusterByProximity_merges_border_suburbs_within_3km_and_keeps_distant_suburbs_separate()
+    {
+        var items = new (string Id, string Suburb, double Lat, double Lng, int Cans)[]
+        {
+            // Inner south cluster: Moorooka, Annerley, Tarragindi (~0.9 km - 1.7 km apart)
+            ("m1", "MOOROOKA", -27.5300, 153.0250, 450),
+            ("a1", "ANNERLEY", -27.5220, 153.0300, 350),
+            ("t1", "TARRAGINDI", -27.5280, 153.0400, 250),
+            // Distant northside suburb: Chermside (~17 km north)
+            ("c1", "CHERMSIDE", -27.3860, 153.0310, 400),
+            // City-wide non-suburb label must be excluded
+            ("b1", "BRISBANE", -27.4705, 153.0260, 500),
+        };
+
+        var clusters = RunCluster.ClusterByProximity(
+            items,
+            x => x.Lat,
+            x => x.Lng,
+            x => x.Suburb,
+            x => x.Cans,
+            RunCluster.ProximityRadiusKm);
+
+        Assert.Equal(2, clusters.Count);
+
+        var south = Assert.Single(clusters, c => c.Items.Any(x => x.Id == "m1"));
+        Assert.Equal(3, south.Items.Count);
+        Assert.Equal("Moorooka, Annerley +1", south.AreaName);
+
+        var north = Assert.Single(clusters, c => c.Items.Any(x => x.Id == "c1"));
+        Assert.Single(north.Items);
+        Assert.Equal("Chermside", north.AreaName);
+    }
+
+    [Fact]
+    public async Task On_demand_opt_in_across_suburb_borders_auto_dispatches_absorbs_and_feeds_runner_overview()
+    {
+        // Trigger seed first, then ensure a southside depot exists
+        using (var seedScope = _factory.Services.CreateScope())
+        {
+            var db = seedScope.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            if (!await db.Depots.AnyAsync())
+            {
+                db.Depots.Add(new Depot
+                {
+                    Name = "Recyclehere Yeerongpilly",
+                    Address = "993 Fairfield Rd, Yeerongpilly QLD 4105",
+                    Lat = -27.531,
+                    Lng = 153.013,
+                });
+                await db.SaveChangesAsync();
+            }
+        }
+
+        async Task<(HttpClient Client, Guid ProfileId, Guid HouseholdId)> CreateWaitlistedHomeAsync(
+            string email, string name, string address, string suburb, double lat, double lng, int cans)
+        {
+            var client = _factory.CreateClient();
+            var send = await client.PostAsJsonAsync("/api/auth/send-otp", new { email });
+            Assert.Equal(HttpStatusCode.OK, send.StatusCode);
+            var devCode = (await send.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("devCode").GetString()!;
+            var verify = await client.PostAsJsonAsync("/api/auth/verify-otp", new { email, code = devCode });
+            Assert.Equal(HttpStatusCode.OK, verify.StatusCode);
+            var vJson = await verify.Content.ReadFromJsonAsync<JsonElement>();
+            var token = vJson.GetProperty("token").GetString()!;
+            var profileId = vJson.GetProperty("profile").GetProperty("id").GetGuid();
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+            var hhRes = await client.PostAsJsonAsync("/api/households", new
+            {
+                name,
+                address,
+                suburb,
+                street = address.Split(',')[0],
+                lat,
+                lng,
+                type = "residential",
+                councilCollectionDay = (int?)null,
+                accessConsent = true,
+            });
+            Assert.Equal(HttpStatusCode.Created, hhRes.StatusCode);
+            var hhId = (await hhRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+            using var scope = _factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            var hh = await db.Households.FirstAsync(h => h.Id == hhId);
+            var bin = await db.Bins.FirstAsync(b => b.HouseholdId == hhId);
+            Assert.Equal(BinStatuses.Waitlisted, hh.BinStatus);
+            hh.PendingContainers = cans;
+            hh.PendingValueCents = cans * HouseholdCredit.CentsPerContainer;
+            bin.PendingContainers = cans;
+            bin.PendingValueCents = cans * HouseholdCredit.CentsPerContainer;
+            bin.Materials = new MaterialBreakdown { Aluminium = cans };
+            await db.SaveChangesAsync();
+
+            return (client, profileId, hhId);
+        }
+
+        var moorooka = await CreateWaitlistedHomeAsync(
+            "m1@pass47.test", "Moorooka Home", "12 Beaudesert Rd, Moorooka QLD 4105",
+            "MOOROOKA", -27.5300, 153.0250, 400);
+        var annerley = await CreateWaitlistedHomeAsync(
+            "a1@pass47.test", "Annerley Home", "44 Ipswich Rd, Annerley QLD 4103",
+            "ANNERLEY", -27.5220, 153.0290, 400);
+        var tarragindi = await CreateWaitlistedHomeAsync(
+            "t1@pass47.test", "Tarragindi Home", "18 Cracknell Rd, Tarragindi QLD 4121",
+            "TARRAGINDI", -27.5280, 153.0380, 250);
+        var unopted = await CreateWaitlistedHomeAsync(
+            "u1@pass47.test", "Unopted Home", "88 Beaudesert Rd, Moorooka QLD 4105",
+            "MOOROOKA", -27.5310, 153.0260, 300);
+
+        // 1. Moorooka opts in (400 cans * 3c = $12 < $20 min payout) -> pooling, not yet ready
+        var opt1 = await moorooka.Client.PostAsJsonAsync($"/api/households/{moorooka.HouseholdId}/bin-out", new { @out = true });
+        Assert.Equal(HttpStatusCode.OK, opt1.StatusCode);
+        var opt1Json = await opt1.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(opt1Json.GetProperty("binIsOut").GetBoolean());
+        Assert.Equal(1, opt1Json.GetProperty("nearbyOptedInHouseholds").GetInt32());
+        Assert.Equal(400, opt1Json.GetProperty("nearbyOptedInContainers").GetInt32());
+        Assert.False(opt1Json.GetProperty("runReady").GetBoolean());
+
+        // 2. Annerley (~1 km across suburb border) opts in -> 800 cans * 3c = $24 >= $20 -> auto-dispatches ONE cross-suburb available run!
+        var opt2 = await annerley.Client.PostAsJsonAsync($"/api/households/{annerley.HouseholdId}/bin-out", new { @out = true });
+        Assert.Equal(HttpStatusCode.OK, opt2.StatusCode);
+        var opt2Json = await opt2.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, opt2Json.GetProperty("nearbyOptedInHouseholds").GetInt32());
+        Assert.Equal(800, opt2Json.GetProperty("nearbyOptedInContainers").GetInt32());
+        Assert.True(opt2Json.GetProperty("runReady").GetBoolean());
+        Assert.True(opt2Json.GetProperty("dispatchTriggered").GetBoolean());
+
+        Guid runId;
+        using (var checkScope = _factory.Services.CreateScope())
+        {
+            var db = checkScope.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            var runs = await db.Runs.Include(r => r.Stops).Where(r => r.Status == "available").ToListAsync();
+            var run = Assert.Single(runs);
+            Assert.Equal(2, run.Stops.Count);
+            Assert.Contains("Moorooka", run.AreaName);
+            Assert.Contains("Annerley", run.AreaName);
+            runId = run.Id;
+        }
+
+        // 3. Tarragindi (~1.3 km away) opts in -> absorbed straight into the existing open run!
+        var opt3 = await tarragindi.Client.PostAsJsonAsync($"/api/households/{tarragindi.HouseholdId}/bin-out", new { @out = true });
+        Assert.Equal(HttpStatusCode.OK, opt3.StatusCode);
+        var opt3Json = await opt3.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(3, opt3Json.GetProperty("nearbyOptedInHouseholds").GetInt32());
+        Assert.Equal(1050, opt3Json.GetProperty("nearbyOptedInContainers").GetInt32());
+
+        using (var checkScope = _factory.Services.CreateScope())
+        {
+            var db = checkScope.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            var run = await db.Runs.Include(r => r.Stops).FirstAsync(r => r.Id == runId);
+            Assert.Equal(3, run.Stops.Count);
+            Assert.Equal(1050, run.EstimatedContainers);
+
+            // Unopted waitlisted neighbour MUST NOT be in any run
+            var unoptedBin = await db.Bins.FirstAsync(b => b.HouseholdId == unopted.HouseholdId);
+            Assert.DoesNotContain(run.Stops, s => s.BinId == unoptedBin.Id);
+        }
+
+        // 4. next-pickup works even with councilCollectionDay == null and reports confirmed = true for opted-in homes in an available run
+        var nextPickup = await moorooka.Client.GetFromJsonAsync<JsonElement>($"/api/households/{moorooka.HouseholdId}/next-pickup");
+        Assert.True(nextPickup.GetProperty("confirmed").GetBoolean());
+        Assert.True(nextPickup.GetProperty("binIsOut").GetBoolean());
+        Assert.Equal("available", nextPickup.GetProperty("activeRunStatus").GetString());
+
+        // 5. Public /api/marketplace/overview exposes live dynamic surge bounds + opted-in demand counts with zero PII
+        var anon = _factory.CreateClient();
+        var overviewText = await anon.GetStringAsync("/api/marketplace/overview");
+        Assert.DoesNotContain("Beaudesert", overviewText);
+        Assert.DoesNotContain("m1@pass47.test", overviewText);
+        var overview = JsonSerializer.Deserialize<JsonElement>(overviewText);
+        Assert.Equal(2, overview.GetProperty("rateCard").GetProperty("runnerFloorCents").GetInt32());
+        Assert.Equal(3, overview.GetProperty("rateCard").GetProperty("runnerTargetCents").GetInt32());
+        Assert.Equal(4, overview.GetProperty("rateCard").GetProperty("runnerCeilingCents").GetInt32());
+        Assert.Equal(2000, overview.GetProperty("rateCard").GetProperty("minRunPayoutCents").GetInt32());
+        Assert.Equal(3, overview.GetProperty("stats").GetProperty("optedInHouseholds").GetInt32());
+        Assert.Equal(1050, overview.GetProperty("stats").GetProperty("optedInContainers").GetInt32());
+        Assert.Equal(1, overview.GetProperty("stats").GetProperty("availableRunsCount").GetInt32());
+    }
+}

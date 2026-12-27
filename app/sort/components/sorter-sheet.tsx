@@ -143,7 +143,7 @@ export function SorterSheet({
                       ? "bg-green-50 border-green-500 text-green-800"
                       : "bg-gradient-to-b from-green-500 to-green-600 text-white border-transparent"
                   }`}>
-                  {household.binIsOut ? "Bags on kerb — tap if brought back in" : "Bag out sorted containers?"}
+                  {household.binIsOut ? "Pickup requested ✓ — tap to cancel" : "Request pickup when ready"}
                 </button>
               )}
 
