@@ -9,6 +9,7 @@ import { apiUrl, authHeaders, persistWaitlistFromUrl, readReferrerId, hasValidTo
 import { assessQldBarcodeEligibility, lookupContainerAsync } from "@/lib/containers";
 import { addScanApi, flushUnsyncedScans } from "@/lib/store-api";
 import { streamGuideForMaterial } from "@/lib/marketplace";
+import { triggerNativeHaptic } from "@/lib/native-ios";
 import { PostScanSetup } from "@/app/components/shared/post-scan-setup";
 import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
 import { Logo } from "@/app/components/shared/logo";
@@ -127,9 +128,7 @@ function ScanPageContent() {
   }, []);
 
   function triggerHaptic(ms = 14) {
-    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-      try { navigator.vibrate(ms); } catch { /* unsupported */ }
-    }
+    void triggerNativeHaptic(ms >= 18 ? "success" : "light", ms);
   }
 
   function flashBatchToast(toast: { title: string; subtitle: string; refused?: boolean }) {

@@ -148,9 +148,9 @@ export default function ContainersForChangeBrisbanePage() {
         reached, keep the bags at home. City-wide totals never unlock a run.
       </p>
       <p className="text-[15px] text-slate-600 leading-relaxed">
-        Inner south is first because the refund points are there: Moorooka,
-        Yeronga, Yeerongpilly and the suburbs around them. Anyone in a Brisbane
-        City Council suburb can still scan today.
+        Inner south is first: Moorooka, Annerley, and Tarragindi (4103/4105/4121) —
+        right beside the Yeerongpilly, Fairfield, and Salisbury refund points.
+        Anyone in a Brisbane City Council suburb can still scan today.
       </p>
 
       <h2 className="text-xl font-display font-extrabold text-slate-900 mt-12 mb-4">

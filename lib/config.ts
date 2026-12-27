@@ -116,9 +116,13 @@ export function readStoredProfileId(): string | undefined {
   return undefined;
 }
 
+const PROD_API_URL = "https://api.livelyfield-64227152.eastasia.azurecontainerapps.io";
+
 function resolveApiBase(): string {
   if (API_URL) return API_URL;
   if (typeof window !== "undefined") {
+    const protocol = window.location.protocol;
+    if (protocol === "capacitor:" || protocol === "ionic:") return PROD_API_URL;
     const host = window.location.hostname;
     if (host === "localhost" || host === "127.0.0.1") return "http://localhost:5113";
   }

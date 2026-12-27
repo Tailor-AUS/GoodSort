@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { AuthGuard } from "./components/shared/auth-guard";
 import { InstallPrompt } from "./components/shared/install-prompt";
+import { NativeIosBridge } from "./components/shared/native-ios-bridge";
 import {
   SITE_DESCRIPTION,
   SITE_NAME,
@@ -89,13 +90,14 @@ export default function RootLayout({
   return (
     <html lang="en" className="h-full antialiased">
       <head>
-        <meta name="app-version" content="20261112-qa-pass45" />
+        <meta name="app-version" content="20261112-qa-pass46" />
         <link
           href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
           rel="stylesheet"
         />
       </head>
       <body className="min-h-dvh bg-white text-slate-900 overscroll-none" style={{ fontFamily: "'Inter', system-ui, sans-serif" }}>
+        <NativeIosBridge />
         <AuthGuard>{children}</AuthGuard>
         <InstallPrompt />
         <script src="/sw-init.js" defer />
