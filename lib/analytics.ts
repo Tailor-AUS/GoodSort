@@ -83,20 +83,47 @@ export function track(name: string, props?: { suburb?: string | null; path?: str
   }).catch(() => {});
 }
 
+const loggedCampaignSourcesMemory = new Set<string>();
+
+function readLoggedCampaignSources(): Set<string> {
+  const seen = new Set<string>(loggedCampaignSourcesMemory);
+  try {
+    const raw = sessionStorage.getItem(CAMPAIGN_LOGGED_KEY);
+    if (!raw) return seen;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const entry of parsed) {
+        if (typeof entry === "string" && entry) seen.add(entry);
+      }
+    } else if (typeof parsed === "string" && parsed) {
+      seen.add(parsed);
+    }
+  } catch {
+    try {
+      const raw = sessionStorage.getItem(CAMPAIGN_LOGGED_KEY);
+      if (raw) seen.add(raw);
+    } catch { /* sessionStorage blocked */ }
+  }
+  return seen;
+}
+
 /**
  * Records a PII-free campaign or printed-flyer landing (?src=st-lizzies, ?src=flyer-moorooka)
- * once per session per source slug, using the clean virtual path `/c/<slug>`.
+ * once per session per unique source slug, using the clean virtual path `/c/<slug>`.
  */
 export function trackCampaignLanding(suburb?: string | null): string | undefined {
   if (typeof window === "undefined") return undefined;
   const src = persistCampaignFromUrl();
   if (!src) return undefined;
+  const seen = readLoggedCampaignSources();
+  if (seen.has(src)) return src;
+  seen.add(src);
+  loggedCampaignSourcesMemory.add(src);
   try {
-    const prev = sessionStorage.getItem(CAMPAIGN_LOGGED_KEY);
-    if (prev === src) return src;
-    sessionStorage.setItem(CAMPAIGN_LOGGED_KEY, src);
+    const bounded = Array.from(seen).slice(-50);
+    sessionStorage.setItem(CAMPAIGN_LOGGED_KEY, JSON.stringify(bounded));
   } catch {
-    /* sessionStorage blocked — still record the landing */
+    /* sessionStorage blocked — in-memory Set still dedupes this tab */
   }
   track("campaign_landed", { suburb: suburb ?? null, path: `/c/${src}` });
   return src;

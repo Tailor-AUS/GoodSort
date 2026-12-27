@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { HERO_TRACTION_THRESHOLD, selectHeroSuburbs } from "./brisbane.ts";
 import { sanitizeCampaignSource } from "./config.ts";
+import { trackCampaignLanding } from "./analytics.ts";
 import { buildCourierManifest, computeRunEconomics } from "./dispatch-economics.ts";
 
 const ROOT = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
@@ -60,6 +61,44 @@ describe("Pass 45 — Hero contrast/cold-start polish, PII-free campaign attribu
     assert.equal(sanitizeCampaignSource("../admin"), undefined);
     assert.equal(sanitizeCampaignSource("foo?bar=1"), undefined);
     assert.equal(sanitizeCampaignSource("a".repeat(33)), undefined);
+  });
+
+  it("deduplicates campaign_landed across A -> B -> A revisits in the same session", () => {
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    const prevSession = (globalThis as Record<string, unknown>).sessionStorage;
+    const prevFetch = globalThis.fetch;
+    const store = new Map<string, string>();
+    const sentPaths: string[] = [];
+    const mockLocation = { search: "", pathname: "/" };
+
+    try {
+      (globalThis as Record<string, unknown>).window = { location: mockLocation };
+      (globalThis as Record<string, unknown>).sessionStorage = {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      };
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { name?: string; path?: string };
+        if (body.name === "campaign_landed" && body.path) sentPaths.push(body.path);
+        return new Response(null, { status: 202 });
+      }) as typeof fetch;
+
+      mockLocation.search = "?src=st-lizzies";
+      trackCampaignLanding("Tarragindi");
+      mockLocation.search = "?src=fb-moorooka";
+      trackCampaignLanding("Moorooka");
+      mockLocation.search = "?src=st-lizzies";
+      trackCampaignLanding("Tarragindi");
+
+      assert.deepEqual(sentPaths, ["/c/st-lizzies", "/c/fb-moorooka"]);
+    } finally {
+      if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+      else (globalThis as Record<string, unknown>).window = prevWindow;
+      if (prevSession === undefined) delete (globalThis as Record<string, unknown>).sessionStorage;
+      else (globalThis as Record<string, unknown>).sessionStorage = prevSession;
+      globalThis.fetch = prevFetch;
+    }
   });
 
   it("computes accurate pre-CRP and CRP courier break-even math and formats a complete dispatch manifest", () => {
