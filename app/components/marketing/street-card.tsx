@@ -25,7 +25,16 @@ export function StreetCard({ suburb, slug }: { suburb: string; slug: string }) {
       typeof window !== "undefined"
         ? new URLSearchParams(window.location.search).get("r")?.trim() || undefined
         : undefined;
-    const target = streetInviteUrl({ suburb: slug, profileId: urlParamR || readStoredProfileId() });
+    const baseTarget = streetInviteUrl({ suburb: slug, profileId: urlParamR || readStoredProfileId() });
+    const target = (() => {
+      try {
+        const u = new URL(baseTarget);
+        u.searchParams.set("src", `card-${slug}`);
+        return u.toString();
+      } catch {
+        return baseTarget;
+      }
+    })();
     setUrl(target);
     QRCode.toDataURL(target, {
       // Print-grade settings. Q tolerates ~25% damage, which a letterbox card

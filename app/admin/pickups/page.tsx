@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, AlertTriangle, CheckCircle, Truck, Mail, RefreshCw } from "lucide-react";
+import { ArrowLeft, AlertTriangle, CheckCircle, Truck, Mail, RefreshCw, Calculator, Copy, Check, MapPin } from "lucide-react";
 import { apiUrl } from "@/lib/config";
 import { claimRun } from "@/lib/marketplace-api";
+import { buildCourierManifest, computeRunEconomics, type DispatchManifestStop } from "@/lib/dispatch-economics";
 
 interface TomorrowPickups {
   tomorrowDayOfWeek: number;
@@ -13,8 +14,32 @@ interface TomorrowPickups {
   runsCovering: number;
   runsClaimed: number;
   householdsUncovered: number;
+  rateCard?: {
+    crpActive: boolean;
+    coexRefundCents: number;
+    coexGrossCents: number;
+    sorterCents: number;
+    runnerTargetCents: number;
+  };
+  depots?: Array<{ id: string; name: string; address: string; lat: number; lng: number }>;
   households: Array<{ id: string; name: string; address: string; pendingContainers: number; usesDivider: boolean; binIsOut: boolean; memberEmails: string[] }>;
-  runs: Array<{ id: string; status: string; areaName: string; estimatedContainers: number; actualContainers?: number; depotVerifiedContainers?: number | null; coexDocketRef?: string | null; perContainerCents: number; estimatedPayoutCents?: number; runnerName: string | null; runnerEmail: string | null; stops: number }>;
+  runs: Array<{
+    id: string;
+    status: string;
+    areaName: string;
+    estimatedContainers: number;
+    actualContainers?: number;
+    depotVerifiedContainers?: number | null;
+    coexDocketRef?: string | null;
+    perContainerCents: number;
+    estimatedPayoutCents?: number;
+    runnerName: string | null;
+    runnerEmail: string | null;
+    dropPointName?: string | null;
+    dropPointAddress?: string | null;
+    stops: number;
+    stopDetails?: DispatchManifestStop[];
+  }>;
 }
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -30,6 +55,9 @@ export default function AdminPickupsPage() {
   const [docketCounts, setDocketCounts] = useState<Record<string, string>>({});
   const [docketRefs, setDocketRefs] = useState<Record<string, string>>({});
   const [triggerResult, setTriggerResult] = useState<string | null>(null);
+  const [courierQuote, setCourierQuote] = useState("30");
+  const [calcContainers, setCalcContainers] = useState("1000");
+  const [copiedRunId, setCopiedRunId] = useState<string | null>(null);
 
   function reload() {
     setErr(null);
@@ -177,6 +205,30 @@ export default function AdminPickupsPage() {
     }
   }
 
+  async function handleCopyManifest(r: TomorrowPickups["runs"][number]) {
+    setErr(null);
+    const text = buildCourierManifest(r);
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(text);
+      setCopiedRunId(r.id);
+      setTriggerResult(`Copied courier / Uber Direct manifest for ${r.areaName} (${r.stops} stop${r.stops === 1 ? "" : "s"}).`);
+      setTimeout(() => setCopiedRunId((prev) => (prev === r.id ? null : prev)), 2500);
+    } catch {
+      setErr("Clipboard blocked by browser — allow clipboard access to copy the dispatch manifest.");
+    }
+  }
+
+  const parsedCourier = Number.parseFloat(courierQuote);
+  const parsedContainers = Number.parseInt(calcContainers, 10);
+  const econ = computeRunEconomics({
+    containers: Number.isFinite(parsedContainers) ? parsedContainers : 0,
+    courierDollars: Number.isFinite(parsedCourier) ? parsedCourier : 0,
+    sorterCents: data?.rateCard?.sorterCents ?? 8,
+    coexRefundCents: data?.rateCard?.coexRefundCents ?? 10,
+    coexGrossCents: data?.rateCard?.coexGrossCents ?? 18.04,
+  });
+
   return (
     <div className="min-h-dvh bg-slate-50">
       <div className="max-w-4xl mx-auto px-6 py-6">
@@ -222,6 +274,110 @@ export default function AdminPickupsPage() {
               </div>
             )}
 
+            {/* Courier / Uber Direct Unit-Economics & Seeded COEX Depots */}
+            <div className="bg-white rounded-xl border border-slate-200 p-4 mb-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Calculator className="w-4 h-4 text-emerald-700" />
+                  <h2 className="text-[13px] font-bold text-slate-900">Courier / Uber Direct Break-Even &amp; Depot Economics</h2>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Sorter credit: {data.rateCard?.sorterCents ?? 8}¢/can · {data.rateCard?.crpActive ? "CRP Active (18.04¢)" : "Pre-CRP (10¢ refund)"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="pickup-econ-containers" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Run volume (containers)
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      id="pickup-econ-containers"
+                      type="number"
+                      min={0}
+                      step={50}
+                      value={calcContainers}
+                      onChange={(e) => setCalcContainers(e.target.value)}
+                      className="w-28 border border-slate-300 rounded-lg px-2.5 py-1.5 text-base text-slate-900 bg-white"
+                    />
+                    <div className="flex flex-wrap gap-1">
+                      {[500, 1000, 1500, 2000].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setCalcContainers(String(preset))}
+                          className={`px-2 py-1 rounded-md text-[11px] font-semibold border ${
+                            calcContainers === String(preset)
+                              ? "bg-slate-900 text-white border-slate-900"
+                              : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                          }`}
+                        >
+                          {preset.toLocaleString()}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="pickup-econ-courier" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Courier / Uber Direct cost ($ AUD)
+                  </label>
+                  <input
+                    id="pickup-econ-courier"
+                    type="number"
+                    min={0}
+                    step={5}
+                    value={courierQuote}
+                    onChange={(e) => setCourierQuote(e.target.value)}
+                    className="w-32 border border-slate-300 rounded-lg px-2.5 py-1.5 text-base text-slate-900 bg-white"
+                  />
+                  <span className="ml-2 text-[12px] text-slate-500">
+                    ~{econ.estimatedBags} bag{econ.estimatedBags === 1 ? "" : "s"} (~125 cans/bag)
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
+                <div className={`rounded-lg border p-3 ${econ.preCrpNetDollars >= 0 ? "bg-emerald-50/70 border-emerald-200" : "bg-amber-50/70 border-amber-200"}`}>
+                  <p className="font-bold text-slate-900">Pre-CRP (10¢ refund − {data.rateCard?.sorterCents ?? 8}¢ = {econ.preCrpMarginPerCanCents}¢/can)</p>
+                  <p className="text-slate-700 mt-0.5 tabular-nums">
+                    Net after ${econ.courierDollars.toFixed(0)} courier:{" "}
+                    <strong className={econ.preCrpNetDollars >= 0 ? "text-emerald-800" : "text-amber-800"}>
+                      {econ.preCrpNetDollars >= 0 ? `+$${econ.preCrpNetDollars.toFixed(2)}` : `-$${Math.abs(econ.preCrpNetDollars).toFixed(2)}`}
+                    </strong>
+                    {econ.preCrpBreakEvenContainers !== null && ` · Break-even: ${econ.preCrpBreakEvenContainers.toLocaleString()} cans`}
+                  </p>
+                </div>
+                <div className={`rounded-lg border p-3 ${econ.crpNetDollars >= 0 ? "bg-emerald-50/70 border-emerald-200" : "bg-amber-50/70 border-amber-200"}`}>
+                  <p className="font-bold text-slate-900">With CRP (18.04¢ − {data.rateCard?.sorterCents ?? 8}¢ = {econ.crpMarginPerCanCents}¢/can)</p>
+                  <p className="text-slate-700 mt-0.5 tabular-nums">
+                    Net after ${econ.courierDollars.toFixed(0)} courier:{" "}
+                    <strong className={econ.crpNetDollars >= 0 ? "text-emerald-800" : "text-amber-800"}>
+                      {econ.crpNetDollars >= 0 ? `+$${econ.crpNetDollars.toFixed(2)}` : `-$${Math.abs(econ.crpNetDollars).toFixed(2)}`}
+                    </strong>
+                    {econ.crpBreakEvenContainers !== null && ` · Break-even: ${econ.crpBreakEvenContainers.toLocaleString()} cans`}
+                  </p>
+                </div>
+              </div>
+
+              {data.depots && data.depots.length > 0 && (
+                <div className="pt-2 border-t border-slate-100">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-600" /> Seeded Southside COEX Drop-Off Depots
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {data.depots.map((d) => (
+                      <div key={d.id} className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-1.5 text-[11px]">
+                        <span className="font-bold text-slate-800">{d.name}</span>
+                        <span className="text-slate-500"> · {d.address}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Runs */}
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden mb-6">
               <div className="px-4 py-3 border-b border-slate-100 text-[13px] font-semibold text-slate-900 flex items-center gap-2">
@@ -233,17 +389,29 @@ export default function AdminPickupsPage() {
                 <div className="divide-y divide-slate-100">
                   {data.runs.map(r => {
                     const payoutCents = r.estimatedPayoutCents ?? (r.perContainerCents * r.estimatedContainers);
+                    const estBags = r.estimatedContainers > 0 ? Math.ceil(r.estimatedContainers / 125) : 0;
                     const unclaimed = r.status === "available" || r.status === "below_threshold";
                     return (
                       <div key={r.id} className="px-4 py-3 space-y-2">
-                        <div className="flex items-center justify-between gap-3">
-                          <div>
-                            <p className="text-[13px] font-medium text-slate-900">{r.areaName} · {r.stops} stop{r.stops === 1 ? "" : "s"} · ~{r.estimatedContainers} ctr</p>
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-medium text-slate-900">
+                              {r.areaName} · {r.stops} stop{r.stops === 1 ? "" : "s"} · ~{r.estimatedContainers} ctr (~{estBags} bag{estBags === 1 ? "" : "s"})
+                            </p>
                             <p className="text-[11px] text-slate-400">
                               {r.runnerName ? `Claimed by ${r.runnerName} (${r.runnerEmail})` : "Unclaimed"} · ${(payoutCents / 100).toFixed(2)} est. payout
+                              {r.dropPointName ? ` · Drop-off: ${r.dropPointName}` : ""}
                             </p>
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyManifest(r)}
+                              className="text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold px-2.5 py-1 rounded-lg inline-flex items-center gap-1"
+                            >
+                              {copiedRunId === r.id ? <Check className="w-3 h-3 text-emerald-700" /> : <Copy className="w-3 h-3" />}
+                              {copiedRunId === r.id ? "Copied" : "Copy manifest"}
+                            </button>
                             {r.status === "below_threshold" && (
                               <button
                                 type="button"

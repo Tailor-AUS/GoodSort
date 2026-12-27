@@ -47,7 +47,10 @@ export default function FlyerPage() {
     const base = matchedSuburb
       ? `https://thegoodsort.org/brisbane/${matchedSuburb.slug}`
       : "https://thegoodsort.org/scan";
-    return profileId ? `${base}?r=${encodeURIComponent(profileId)}` : base;
+    const qs = new URLSearchParams();
+    qs.set("src", `flyer-${matchedSuburb?.slug ?? "brisbane"}`);
+    if (profileId) qs.set("r", profileId);
+    return `${base}?${qs.toString()}`;
   })();
 
   useEffect(() => {

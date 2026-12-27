@@ -95,6 +95,7 @@ interface LiveFeedResponse {
   pulse: LivePulse;
   funnel: Array<{ key: string; label: string; count: number }>;
   topSuburbs: Array<{ suburb: string; events: number }>;
+  topSources?: Array<{ source: string; events: number }>;
   testers: TesterJourney[];
   stream: LiveStreamItem[];
 }
@@ -730,6 +731,29 @@ export default function AdminLiveRadarPage() {
                   </div>
                 </div>
               )}
+
+              <div className="pt-3 border-t border-white/10">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                  Campaign &amp; Flyer Sources
+                </p>
+                {data?.topSources && data.topSources.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {data.topSources.map((src) => (
+                      <span
+                        key={src.source}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-xs text-emerald-100"
+                      >
+                        <span className="font-mono font-semibold">{src.source}</span>
+                        <span className="text-emerald-300 font-bold tabular-nums">{src.events}</span>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    No tagged landings yet. Share links with <code className="text-emerald-300">?src=st-lizzies</code> or print QR codes from <Link href="/flyer" className="underline text-emerald-300">/flyer</Link> to see which post converts live.
+                  </p>
+                )}
+              </div>
             </section>
           </div>
         </div>

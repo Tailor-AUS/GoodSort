@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback, Suspense } from "react";
 import { fitWithin, scanErrorMessage, QUALITY_LADDER, TARGET_BASE64_CHARS } from "@/lib/image-budget";
 import { useSearchParams, useRouter } from "next/navigation";
 import { Camera, RotateCcw, Check, Mail, ShieldCheck, ImagePlus, X, Home, ScanBarcode, Zap, ZapOff, Plus } from "lucide-react";
-import { track } from "@/lib/analytics";
+import { track, trackCampaignLanding } from "@/lib/analytics";
 import { apiUrl, authHeaders, persistWaitlistFromUrl, readReferrerId, hasValidToken, clearAuth } from "@/lib/config";
 import { assessQldBarcodeEligibility, lookupContainerAsync } from "@/lib/containers";
 import { addScanApi, flushUnsyncedScans } from "@/lib/store-api";
@@ -347,6 +347,7 @@ function ScanPageContent() {
   // ── Init & Offline Scan Flush ──
   useEffect(() => {
     persistWaitlistFromUrl();
+    trackCampaignLanding();
     if (hasValidToken()) {
       void flushUnsyncedScans();
     }

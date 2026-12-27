@@ -60,6 +60,35 @@ public static class GrowthEventSanitizer
         return canonical;
     }
 
+    public static string? SanitizeCampaignSource(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var s = raw.Trim().ToLowerInvariant();
+        if (s.Length is < 2 or > 32) return null;
+        if (!char.IsAsciiLetterOrDigit(s[0])) return null;
+        var digitRun = 0;
+        var hexOnly = true;
+        foreach (var ch in s)
+        {
+            if (ch is not ((>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '_'))
+                return null;
+            if (ch is >= '0' and <= '9')
+            {
+                digitRun++;
+                if (digitRun >= 8) return null;
+            }
+            else
+            {
+                digitRun = 0;
+            }
+            if (ch is not ((>= '0' and <= '9') or (>= 'a' and <= 'f')))
+                hexOnly = false;
+        }
+        if (Guid.TryParse(s, out _)) return null;
+        if (s.Length == 32 && hexOnly) return null;
+        return s;
+    }
+
     public static string? SanitizePath(string? raw)
     {
         if (string.IsNullOrEmpty(raw) || !raw.StartsWith('/') || raw.StartsWith("//", StringComparison.Ordinal))
@@ -70,6 +99,12 @@ public static class GrowthEventSanitizer
         {
             if (char.IsControl(ch) || char.IsWhiteSpace(ch))
                 return null;
+        }
+
+        if (raw.StartsWith("/c/", StringComparison.Ordinal))
+        {
+            var cleanSource = SanitizeCampaignSource(raw[3..]);
+            return cleanSource is null ? null : $"/c/{cleanSource}";
         }
 
         var bounded = raw.Length > 128 ? raw[..128] : raw;

@@ -318,3 +318,80 @@ export function titleSuburb(stored: string): string {
     .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
     .join(" ");
 }
+
+export type HeroSuburbCard = {
+  name: string;
+  slug: string;
+  containers: number;
+  live: boolean;
+};
+
+/** Minimum scanned containers before a non-launch suburb displaces the Moorooka/Annerley/Tarragindi launch trio on the hero. */
+export const HERO_TRACTION_THRESHOLD = 25;
+
+const HERO_LAUNCH_DEFAULTS: ReadonlyArray<{ name: string; slug: string }> = [
+  { name: "Moorooka", slug: "moorooka" },
+  { name: "Annerley", slug: "annerley" },
+  { name: "Tarragindi", slug: "tarragindi" },
+];
+
+/**
+ * Picks the 3 hero suburb cards: keeps Moorooka, Annerley, and Tarragindi visible
+ * during early cold-start so 1-can test data in another suburb never bumps the launch trio,
+ * while promoting any Brisbane suburb once it reaches real traction (>=25 containers or live).
+ */
+export function selectHeroSuburbs(suburbs?: GrowthSuburb[] | null): HeroSuburbCard[] {
+  const bySlug = new Map<string, HeroSuburbCard>();
+  for (const s of suburbs ?? []) {
+    if (!s?.suburb || s.suburb.toUpperCase() === "UNKNOWN") continue;
+    const known = findSuburb(s.suburb);
+    const slug = known?.slug ?? suburbSlug(s.suburb);
+    if (!slug) continue;
+    const count = Number.isFinite(s.containers) ? Math.max(0, Math.floor(s.containers)) : 0;
+    const live = Boolean(s.live);
+    const prev = bySlug.get(slug);
+    if (!prev || count > prev.containers || (live && !prev.live)) {
+      bySlug.set(slug, {
+        name: known?.name ?? titleSuburb(s.suburb),
+        slug,
+        containers: Math.max(count, prev?.containers ?? 0),
+        live: live || Boolean(prev?.live),
+      });
+    }
+  }
+
+  const launchSlugs = new Set(HERO_LAUNCH_DEFAULTS.map((d) => d.slug));
+  const candidates: Array<HeroSuburbCard & { launchOrder: number }> = HERO_LAUNCH_DEFAULTS.map((d, idx) => {
+    const liveRow = bySlug.get(d.slug);
+    return {
+      name: d.name,
+      slug: d.slug,
+      containers: liveRow?.containers ?? 0,
+      live: liveRow?.live ?? false,
+      launchOrder: idx,
+    };
+  });
+
+  for (const row of bySlug.values()) {
+    if (launchSlugs.has(row.slug)) continue;
+    if (row.live || row.containers >= HERO_TRACTION_THRESHOLD) {
+      candidates.push({ ...row, launchOrder: 99 });
+    }
+  }
+
+  candidates.sort((a, b) => {
+    if (a.live !== b.live) return a.live ? -1 : 1;
+    const aTraction = a.containers >= HERO_TRACTION_THRESHOLD ? a.containers : -1;
+    const bTraction = b.containers >= HERO_TRACTION_THRESHOLD ? b.containers : -1;
+    if (aTraction !== bTraction) return bTraction - aTraction;
+    if (a.launchOrder !== b.launchOrder) return a.launchOrder - b.launchOrder;
+    return b.containers - a.containers;
+  });
+
+  return candidates.slice(0, 3).map(({ name, slug, containers, live }) => ({
+    name,
+    slug,
+    containers,
+    live,
+  }));
+}
