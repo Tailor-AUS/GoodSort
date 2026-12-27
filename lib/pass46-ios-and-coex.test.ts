@@ -46,10 +46,10 @@ describe("Pass 46 — Apple iOS Capacitor scaffold, App Store privacy/entitlemen
     assert.match(viewSwift, /override public func router\(\) -> Router/);
     assert.match(viewSwift, /GoodSortBridgeViewController\(\)/);
 
-    const iosCapCfg = JSON.parse(read("ios/App/App/capacitor.config.json")) as { packageClassList: string[] };
-    assert.ok(iosCapCfg.packageClassList.includes("AppPlugin"), "AppPlugin must be listed in packageClassList");
-    assert.ok(iosCapCfg.packageClassList.includes("HapticsPlugin"));
-    assert.ok(iosCapCfg.packageClassList.includes("StatusBarPlugin"));
+    const appSwift = read("ios/App/App/App.swift");
+    assert.match(appSwift, /onOpenURL/);
+    assert.match(appSwift, /onContinueUserActivity\(NSUserActivityTypeBrowsingWeb\)/);
+    assert.match(appSwift, /SceneDelegateProxy\.shared\.handle/);
   });
 
   it("declares Apple App Store Info.plist usage strings, export-compliance flag, arm64, PrivacyInfo.xcprivacy, and Universal Links entitlements wired in Xcode", () => {
