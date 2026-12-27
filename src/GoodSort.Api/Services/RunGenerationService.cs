@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using GoodSort.Api.Data;
 using GoodSort.Api.Data.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -5,20 +6,20 @@ using Microsoft.EntityFrameworkCore;
 namespace GoodSort.Api.Services;
 
 /// <summary>
-/// Background service that runs every 30 minutes to:
-/// 1. Cluster collecting households (bags on kerb or scanned volume) into runs
-/// 2. Post runs to marketplace when payout ≥ $20 threshold
-/// 3. Add "bin on the kerb" households to nearby runs
-/// 4. Re-price unclaimed runs every 30 minutes
-/// 5. Expire old unclaimed runs after 24hrs
-///
-/// Waitlisted / allocated streets never generate a run. Scan volume is
-/// optional — a collecting household that bags out on the kerb is enough.
+/// Background service that runs every 30 minutes (or on-demand when households opt in / cancel) to:
+/// 1. Expire old unclaimed runs and reclaim stale claims
+/// 2. Prune cancelled household stops from unclaimed runs safely under atomic claim guards
+/// 3. Absorb newly opted-in households into nearby open runs within 5 km
+/// 4. Cluster free ready households by 3 km proximity into runs &amp; post when payout >= minPayoutCents
+/// 5. Re-price unclaimed runs every 30 minutes
 /// </summary>
 public class RunGenerationService : BackgroundService
 {
     private readonly IServiceProvider _services;
     private readonly ILogger<RunGenerationService> _logger;
+    private readonly SemaphoreSlim _wakeSignal = new(0, 1);
+    private readonly ConcurrentDictionary<Guid, byte> _pendingCancelHouseholdIds = new();
+    private int _rerunRequested;
     private DateTime _lastRepriceAt = DateTime.MinValue;
 
     public RunGenerationService(IServiceProvider services, ILogger<RunGenerationService> logger)
@@ -28,6 +29,24 @@ public class RunGenerationService : BackgroundService
     }
 
     private const string LeaseName = "run-generation";
+
+    /// <summary>Records an explicit household pickup cancellation so the next serialized pass prunes its unclaimed stops.</summary>
+    public void RequestCancelHousehold(Guid householdId)
+    {
+        _pendingCancelHouseholdIds.TryAdd(householdId, 0);
+    }
+
+    private void SignalWake()
+    {
+        try
+        {
+            if (_wakeSignal.CurrentCount == 0) _wakeSignal.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+            /* already signalled */
+        }
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -42,22 +61,44 @@ public class RunGenerationService : BackgroundService
                 _logger.LogError(ex, "RunGenerationService error");
             }
 
-            await Task.Delay(TimeSpan.FromMinutes(30), stoppingToken);
+            var wokenEarly = await _wakeSignal.WaitAsync(TimeSpan.FromMinutes(30), stoppingToken);
+            if (wokenEarly)
+            {
+                // Brief pause so any concurrent lease holder on another replica finishes cleanly.
+                await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
+            }
         }
     }
 
     public async Task<(bool AcquiredLease, int AvailableRuns)> TriggerNowAsync(
         CancellationToken ct = default,
-        bool forcePilotCollecting = false)
+        bool forcePilotCollecting = false,
+        bool waitIfBusy = false)
     {
         using var scope = _services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<GoodSortDbContext>();
         var pricing = scope.ServiceProvider.GetRequiredService<PricingService>();
         var config = scope.ServiceProvider.GetRequiredService<IConfiguration>();
 
-        if (!await SingletonLease.TryAcquire(db, LeaseName, TimeSpan.FromMinutes(60), ct: ct))
+        var acquired = await SingletonLease.TryAcquire(db, LeaseName, TimeSpan.FromMinutes(60), ct: ct);
+        if (!acquired && waitIfBusy)
         {
-            _logger.LogDebug("Another replica holds {Lease}; skipping this pass", LeaseName);
+            // Another pass is currently running (same replica or peer replica). Flag a coalesced
+            // follow-up pass and retry briefly so opt-in / cancel changes are not stranded for 30 min.
+            Interlocked.Exchange(ref _rerunRequested, 1);
+            SignalWake();
+            for (var attempt = 0; attempt < 5 && !acquired && !ct.IsCancellationRequested; attempt++)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(150), ct);
+                acquired = await SingletonLease.TryAcquire(db, LeaseName, TimeSpan.FromMinutes(60), ct: ct);
+            }
+        }
+
+        if (!acquired)
+        {
+            Interlocked.Exchange(ref _rerunRequested, 1);
+            SignalWake();
+            _logger.LogDebug("Another replica holds {Lease}; queued follow-up pass", LeaseName);
             var existingAvailable = await db.Runs.CountAsync(r => r.Status == "available", ct);
             return (false, existingAvailable);
         }
@@ -65,15 +106,24 @@ public class RunGenerationService : BackgroundService
         try
         {
             var minPayoutCents = ResolveMinPayoutCents(config);
-            await ExpireOldRuns(db, pricing, minPayoutCents);
-            await AbsorbFullBinHouseholds(db, pricing, minPayoutCents);
-            await GenerateRuns(db, pricing, minPayoutCents, forcePilotCollecting);
-
-            if ((DateTime.UtcNow - _lastRepriceAt).TotalMinutes >= 30)
+            var iterations = 0;
+            do
             {
-                await pricing.RepriceAvailableRuns(minPayoutCents);
-                _lastRepriceAt = DateTime.UtcNow;
+                Interlocked.Exchange(ref _rerunRequested, 0);
+                iterations++;
+
+                await ExpireOldRuns(db, pricing, minPayoutCents);
+                await PruneCancelledStops(db, pricing, minPayoutCents);
+                await AbsorbFullBinHouseholds(db, pricing, minPayoutCents);
+                await GenerateRuns(db, pricing, minPayoutCents, forcePilotCollecting);
+
+                if ((DateTime.UtcNow - _lastRepriceAt).TotalMinutes >= 30)
+                {
+                    await pricing.RepriceAvailableRuns(minPayoutCents);
+                    _lastRepriceAt = DateTime.UtcNow;
+                }
             }
+            while (iterations < 3 && Interlocked.Exchange(ref _rerunRequested, 0) == 1);
 
             var availableCount = await db.Runs.CountAsync(r => r.Status == "available", ct);
             return (true, availableCount);
@@ -85,6 +135,154 @@ public class RunGenerationService : BackgroundService
             // or cancellation never strands the city-wide lease for 60 minutes.
             await SingletonLease.Release(db, LeaseName, ct: CancellationToken.None);
         }
+    }
+
+    /// <summary>
+    /// Removes stops belonging to households that cancelled pickup (BinIsOut == false)
+    /// from any UNCLAIMED run, using StatusClaim.TryLockUnclaimedRunForReconcile inside
+    /// an atomic transaction so a concurrent runner claim can never be overwritten.
+    /// Recomputes route distance, duration, weight, centroid, AreaName, and CalculateRate.
+    /// </summary>
+    private async Task PruneCancelledStops(GoodSortDbContext db, PricingService pricing, int minPayoutCents)
+    {
+        var explicitCancelled = new HashSet<Guid>();
+        foreach (var key in _pendingCancelHouseholdIds.Keys.ToList())
+        {
+            if (_pendingCancelHouseholdIds.TryRemove(key, out _))
+                explicitCancelled.Add(key);
+        }
+
+        // Load candidate unclaimed run IDs without tracking so ExecuteUpdateAsync stays clean.
+        var candidateStops = await db.RunStops.AsNoTracking()
+            .Where(s => RunLifecycle.Unclaimed.Contains(s.Run.Status) && s.Run.RunnerId == null)
+            .Select(s => new { s.RunId, s.BinId })
+            .ToListAsync();
+        if (candidateStops.Count == 0) return;
+
+        var binIds = candidateStops.Select(s => s.BinId).Distinct().ToList();
+        var binToHh = await db.Bins.AsNoTracking()
+            .Where(b => binIds.Contains(b.Id) && b.HouseholdId.HasValue)
+            .ToDictionaryAsync(b => b.Id, b => b.HouseholdId!.Value);
+        if (binToHh.Count == 0) return;
+
+        var hhIds = binToHh.Values.Distinct().ToList();
+        var hhStates = await db.Households.AsNoTracking()
+            .Where(h => hhIds.Contains(h.Id))
+            .Select(h => new { h.Id, h.BinIsOut, h.BinStatus })
+            .ToDictionaryAsync(h => h.Id);
+
+        var cancelledBinIds = new HashSet<Guid>();
+        foreach (var (binId, hhId) in binToHh)
+        {
+            if (!hhStates.TryGetValue(hhId, out var st)) continue;
+            if (st.BinIsOut) continue;
+            // Prune if the household is waitlisted/allocated (opt-in only) OR explicitly cancelled.
+            if (!BinStatuses.IsServiceable(st.BinStatus) || explicitCancelled.Contains(hhId))
+                cancelledBinIds.Add(binId);
+        }
+        if (cancelledBinIds.Count == 0) return;
+
+        var affectedRunIds = candidateStops
+            .Where(s => cancelledBinIds.Contains(s.BinId))
+            .Select(s => s.RunId)
+            .Distinct()
+            .ToList();
+
+        foreach (var runId in affectedRunIds)
+        {
+            db.ChangeTracker.Clear();
+            await Atomic.RunAsync(db, async () =>
+            {
+                if (!await StatusClaim.TryLockUnclaimedRunForReconcile(db, runId))
+                    return false;
+
+                var run = await db.Runs
+                    .Include(r => r.Stops)
+                    .Include(r => r.DropPoint)
+                    .FirstOrDefaultAsync(r => r.Id == runId && r.Status == "reconciling");
+                if (run is null) return false;
+
+                var toRemove = run.Stops.Where(s => cancelledBinIds.Contains(s.BinId)).ToList();
+                if (toRemove.Count == 0)
+                {
+                    run.Status = run.EstimatedPayoutCents >= minPayoutCents ? "available" : "below_threshold";
+                    await db.SaveChangesAsync();
+                    return false;
+                }
+
+                foreach (var stop in toRemove)
+                {
+                    run.Stops.Remove(stop);
+                    db.RunStops.Remove(stop);
+                }
+
+                if (run.Stops.Count == 0)
+                {
+                    run.Status = "expired";
+                    run.EstimatedContainers = 0;
+                    run.EstimatedPayoutCents = 0;
+                    run.EstimatedWeightKg = 0;
+                    run.EstimatedDistanceKm = 0;
+                    run.EstimatedDurationMin = 0;
+                    run.Materials = new MaterialBreakdown();
+                }
+                else
+                {
+                    var orderedStops = run.Stops.OrderBy(s => s.Sequence).ToList();
+                    for (var i = 0; i < orderedStops.Count; i++) orderedStops[i].Sequence = i;
+
+                    run.EstimatedContainers = orderedStops.Sum(s => s.EstimatedContainers);
+                    run.Materials = new MaterialBreakdown
+                    {
+                        Aluminium = orderedStops.Sum(s => s.Materials?.Aluminium ?? 0),
+                        Pet = orderedStops.Sum(s => s.Materials?.Pet ?? 0),
+                        Glass = orderedStops.Sum(s => s.Materials?.Glass ?? 0),
+                        Other = orderedStops.Sum(s => s.Materials?.Other ?? 0),
+                    };
+                    run.EstimatedWeightKg = run.Materials.Aluminium * 0.015
+                                          + run.Materials.Pet * 0.025
+                                          + run.Materials.Glass * 0.300
+                                          + run.Materials.Other * 0.020;
+                    run.CentroidLat = orderedStops.Average(s => s.Lat);
+                    run.CentroidLng = orderedStops.Average(s => s.Lng);
+                    var routeDistance = run.DropPoint is not null
+                        ? EstimateStopRouteDistance(orderedStops, run.DropPoint)
+                        : run.EstimatedDistanceKm;
+                    run.EstimatedDistanceKm = routeDistance;
+                    run.EstimatedDurationMin = (int)(orderedStops.Count * 1 + routeDistance * 2 + 25);
+
+                    var remBinIds = orderedStops.Select(s => s.BinId).Distinct().ToList();
+                    var remBins = await db.Bins.AsNoTracking()
+                        .Where(b => remBinIds.Contains(b.Id) && b.HouseholdId.HasValue)
+                        .ToDictionaryAsync(b => b.Id, b => b.HouseholdId!.Value);
+                    var remHhIds = remBins.Values.Distinct().ToList();
+                    var remHhs = remHhIds.Count == 0
+                        ? new Dictionary<Guid, string?>()
+                        : await db.Households.AsNoTracking()
+                            .Where(x => remHhIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, x => x.Suburb);
+                    var suburbEntries = orderedStops
+                        .Select(s => remBins.TryGetValue(s.BinId, out var hid) && remHhs.TryGetValue(hid, out var sub)
+                            ? (Suburb: sub, Containers: s.EstimatedContainers)
+                            : (Suburb: (string?)null, Containers: 0))
+                        .Where(x => BinDayService.CanonicalSuburb(x.Suburb) is not null)
+                        .ToList();
+                    if (suburbEntries.Count > 0)
+                        run.AreaName = RunCluster.ProximityAreaName(suburbEntries, x => x.Suburb, x => x.Containers);
+
+                    var repriced = await pricing.CalculateRate(run);
+                    run.PerContainerCents = repriced.PerContainerCents;
+                    run.EstimatedPayoutCents = repriced.EstimatedPayoutCents;
+                    run.PricingTier = repriced.PricingTier;
+                    run.LastPricedAt = DateTime.UtcNow;
+                    run.Status = run.EstimatedPayoutCents >= minPayoutCents ? "available" : "below_threshold";
+                }
+
+                await db.SaveChangesAsync();
+                return true;
+            });
+        }
+        db.ChangeTracker.Clear();
     }
 
     public static readonly TimeSpan StaleClaimWindow = TimeSpan.FromHours(24);
@@ -406,8 +604,18 @@ public class RunGenerationService : BackgroundService
                          || (h.PendingContainers >= 1 && h.Suburb != null)))
             .ToListAsync();
 
+        // Sort flaggedHouseholds descending by container count so if legacy duplicate
+        // accounts exist at the same physical street address, the largest stop wins.
+        var binByHhId = fullBins
+            .GroupBy(b => b.HouseholdId!.Value)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(b => b.PendingContainers).First());
+
         flaggedHouseholds = flaggedHouseholds
             .Where(h => BinStatuses.IsServiceable(h.BinStatus) || WaitlistDensity.CanAllocateSuburb(h.Suburb))
+            .OrderByDescending(h => binByHhId.TryGetValue(h.Id, out var b)
+                ? HouseholdCredit.EstimatedContainers(b.PendingContainers)
+                : 0)
+            .ThenBy(h => h.Id)
             .ToList();
 
         if (flaggedHouseholds.Count == 0) return;
@@ -415,7 +623,8 @@ public class RunGenerationService : BackgroundService
         // Find nearby available/below_threshold runs to absorb them into
         var openRuns = await db.Runs
             .Include(r => r.Stops)
-            .Where(r => RunLifecycle.Unclaimed.Contains(r.Status))
+            .Include(r => r.DropPoint)
+            .Where(r => RunLifecycle.Unclaimed.Contains(r.Status) && r.RunnerId == null)
             .ToListAsync();
 
         var existingStopBinIds = openRuns.SelectMany(r => r.Stops.Select(s => s.BinId)).Distinct().ToList();
@@ -510,7 +719,15 @@ public class RunGenerationService : BackgroundService
 
         foreach (var run in touchedRuns)
         {
-            var stopSuburbs = run.Stops
+            var orderedStops = run.Stops.OrderBy(s => s.Sequence).ToList();
+            if (run.DropPoint is not null && orderedStops.Count > 0)
+            {
+                var routeDistance = EstimateStopRouteDistance(orderedStops, run.DropPoint);
+                run.EstimatedDistanceKm = routeDistance;
+                run.EstimatedDurationMin = (int)(orderedStops.Count * 1 + routeDistance * 2 + 25);
+            }
+
+            var stopSuburbs = orderedStops
                 .Select(s => existingStopBins.TryGetValue(s.BinId, out var hid)
                     && hid.HasValue
                     && existingStopHhs.TryGetValue(hid.Value, out var shh)
@@ -565,6 +782,16 @@ public class RunGenerationService : BackgroundService
         for (var i = 0; i < bins.Count - 1; i++)
             total += Haversine(bins[i].Lat, bins[i].Lng, bins[i + 1].Lat, bins[i + 1].Lng);
         total += Haversine(bins[^1].Lat, bins[^1].Lng, dropPoint.Lat, dropPoint.Lng);
+        return Math.Round(total * 1.4, 1);
+    }
+
+    private static double EstimateStopRouteDistance(List<RunStop> stops, Depot dropPoint)
+    {
+        if (stops.Count == 0) return 0;
+        var total = Haversine(dropPoint.Lat, dropPoint.Lng, stops[0].Lat, stops[0].Lng);
+        for (var i = 0; i < stops.Count - 1; i++)
+            total += Haversine(stops[i].Lat, stops[i].Lng, stops[i + 1].Lat, stops[i + 1].Lng);
+        total += Haversine(stops[^1].Lat, stops[^1].Lng, dropPoint.Lat, dropPoint.Lng);
         return Math.Round(total * 1.4, 1);
     }
 

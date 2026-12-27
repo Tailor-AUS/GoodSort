@@ -2093,98 +2093,48 @@ static async Task<IResult> SetHouseholdPickupOptInAsync(
     if (!await CallerCanAccessHousehold(ctx, id, db)) return Results.Forbid();
 
     var minPayoutCents = RunGenerationService.ResolveMinPayoutCents(cfg);
+
+    // Persist BinIsOut FIRST so any concurrent or follow-up RunGenerationService pass
+    // sees the committed opt-in/cancel state before touching runs.
     h.BinIsOut = req.Out;
     h.BinIsOutAt = req.Out ? DateTime.UtcNow : null;
+    await db.SaveChangesAsync(CancellationToken.None);
 
-    var removedFromUnclaimedRuns = 0;
+    var myBinIds = await db.Bins.AsNoTracking()
+        .Where(b => b.HouseholdId == id)
+        .Select(b => b.Id)
+        .ToListAsync(CancellationToken.None);
+
     if (!req.Out)
     {
-        // When a household cancels an opt-in request, remove its stop from any UNCLAIMED
-        // run (never mutating a claimed/in-progress run where a Runner is already en route)
-        // and re-price / demote / expire that run so no Runner is sent to a cancelled kerb.
-        var hhBinIds = await db.Bins.AsNoTracking()
-            .Where(b => b.HouseholdId == id)
-            .Select(b => b.Id)
-            .ToListAsync(ct);
+        var unclaimedBefore = myBinIds.Count == 0
+            ? 0
+            : await db.Runs.AsNoTracking()
+                .CountAsync(r => RunLifecycle.Unclaimed.Contains(r.Status)
+                              && r.RunnerId == null
+                              && r.Stops.Any(s => myBinIds.Contains(s.BinId)), CancellationToken.None);
 
-        if (hhBinIds.Count > 0)
+        // Delegate unclaimed-stop removal to RunGenerationService under the serialized
+        // city-wide lease + atomic StatusClaim.TryLockUnclaimedRunForReconcile guard
+        // so cancellations can never overwrite a Runner claim, race with another cancel,
+        // or miss a stop inserted by an in-flight generation pass.
+        runGen.RequestCancelHousehold(id);
+        try
         {
-            var affectedRuns = await db.Runs
-                .Include(r => r.Stops)
-                .Where(r => RunLifecycle.Unclaimed.Contains(r.Status)
-                         && r.Stops.Any(s => hhBinIds.Contains(s.BinId)))
-                .ToListAsync(ct);
-
-            foreach (var run in affectedRuns)
-            {
-                var toRemove = run.Stops.Where(s => hhBinIds.Contains(s.BinId)).ToList();
-                if (toRemove.Count == 0) continue;
-
-                foreach (var stop in toRemove)
-                {
-                    run.Stops.Remove(stop);
-                    db.RunStops.Remove(stop);
-                }
-                removedFromUnclaimedRuns++;
-
-                if (run.Stops.Count == 0)
-                {
-                    run.Status = "expired";
-                    run.EstimatedContainers = 0;
-                    run.EstimatedPayoutCents = 0;
-                    run.EstimatedWeightKg = 0;
-                    run.Materials = new MaterialBreakdown();
-                }
-                else
-                {
-                    var seq = 0;
-                    foreach (var s in run.Stops.OrderBy(s => s.Sequence)) s.Sequence = seq++;
-
-                    run.EstimatedContainers = run.Stops.Sum(s => s.EstimatedContainers);
-                    run.Materials = new MaterialBreakdown
-                    {
-                        Aluminium = run.Stops.Sum(s => s.Materials?.Aluminium ?? 0),
-                        Pet = run.Stops.Sum(s => s.Materials?.Pet ?? 0),
-                        Glass = run.Stops.Sum(s => s.Materials?.Glass ?? 0),
-                        Other = run.Stops.Sum(s => s.Materials?.Other ?? 0),
-                    };
-                    run.EstimatedWeightKg = run.Materials.Aluminium * 0.015
-                                          + run.Materials.Pet * 0.025
-                                          + run.Materials.Glass * 0.300
-                                          + run.Materials.Other * 0.020;
-                    run.CentroidLat = run.Stops.Average(s => s.Lat);
-                    run.CentroidLng = run.Stops.Average(s => s.Lng);
-
-                    var remainingBinIds = run.Stops.Select(s => s.BinId).Distinct().ToList();
-                    var remainingBins = await db.Bins.AsNoTracking()
-                        .Where(b => remainingBinIds.Contains(b.Id) && b.HouseholdId.HasValue)
-                        .ToDictionaryAsync(b => b.Id, b => b.HouseholdId!.Value, ct);
-                    var remainingHhIds = remainingBins.Values.Distinct().ToList();
-                    var remainingHhs = remainingHhIds.Count == 0
-                        ? new Dictionary<Guid, string?>()
-                        : await db.Households.AsNoTracking()
-                            .Where(x => remainingHhIds.Contains(x.Id))
-                            .ToDictionaryAsync(x => x.Id, x => x.Suburb, ct);
-                    var suburbEntries = run.Stops
-                        .Select(s => remainingBins.TryGetValue(s.BinId, out var hid) && remainingHhs.TryGetValue(hid, out var sub)
-                            ? (Suburb: sub, Containers: s.EstimatedContainers)
-                            : (Suburb: (string?)null, Containers: 0))
-                        .Where(x => BinDayService.CanonicalSuburb(x.Suburb) is not null)
-                        .ToList();
-                    if (suburbEntries.Count > 0)
-                        run.AreaName = RunCluster.ProximityAreaName(suburbEntries, x => x.Suburb, x => x.Containers);
-
-                    var repriced = await pricing.CalculateRate(run);
-                    run.PerContainerCents = repriced.PerContainerCents;
-                    run.EstimatedPayoutCents = repriced.EstimatedPayoutCents;
-                    run.PricingTier = repriced.PricingTier;
-                    run.LastPricedAt = DateTime.UtcNow;
-                    run.Status = run.EstimatedPayoutCents >= minPayoutCents ? "available" : "below_threshold";
-                }
-            }
+            await runGen.TriggerNowAsync(CancellationToken.None, waitIfBusy: true);
+        }
+        catch
+        {
+            /* follow-up background pass will complete cleanup */
         }
 
-        await db.SaveChangesAsync(CancellationToken.None);
+        var unclaimedAfter = myBinIds.Count == 0
+            ? 0
+            : await db.Runs.AsNoTracking()
+                .CountAsync(r => RunLifecycle.Unclaimed.Contains(r.Status)
+                              && r.RunnerId == null
+                              && r.Stops.Any(s => myBinIds.Contains(s.BinId)), CancellationToken.None);
+
         return Results.Ok(new
         {
             h.Id,
@@ -2192,7 +2142,7 @@ static async Task<IResult> SetHouseholdPickupOptInAsync(
             binIsFull = h.BinIsOut,
             h.BinIsOutAt,
             flaggedAt = h.BinIsOutAt,
-            removedFromUnclaimedRuns,
+            removedFromUnclaimedRuns = Math.Max(0, unclaimedBefore - unclaimedAfter),
             nearbyOptedInHouseholds = 0,
             nearbyOptedInContainers = 0,
             targetContainers = WaitlistDensity.LiveThreshold,
@@ -2202,8 +2152,6 @@ static async Task<IResult> SetHouseholdPickupOptInAsync(
             dispatchTriggered = false,
         });
     }
-
-    await db.SaveChangesAsync(CancellationToken.None);
 
     var activePricing = await pricing.GetActiveConfig();
     var dispatchTriggered = false;
@@ -2215,24 +2163,19 @@ static async Task<IResult> SetHouseholdPickupOptInAsync(
     {
         try
         {
-            // Pass CancellationToken.None so a client disconnect never interrupts
-            // the pass or strands the city-wide run-generation lease.
-            var (acquired, _) = await runGen.TriggerNowAsync(CancellationToken.None);
+            // Pass CancellationToken.None + waitIfBusy so client disconnects never strand the
+            // lease and busy passes retry/coalesce instead of waiting 30 minutes.
+            var (acquired, _) = await runGen.TriggerNowAsync(CancellationToken.None, waitIfBusy: true);
             dispatchTriggered = acquired;
         }
         catch
         {
-            /* background pass will pick it up cleanly */
+            /* follow-up pass will pick it up cleanly */
         }
     }
 
     // Report actual cluster & CalculateRate readiness directly from the run holding
     // this household's bin (if any), rather than an optimistic BaseCents estimate.
-    var myBinIds = await db.Bins.AsNoTracking()
-        .Where(b => b.HouseholdId == id)
-        .Select(b => b.Id)
-        .ToListAsync(CancellationToken.None);
-
     var activeRun = myBinIds.Count == 0
         ? null
         : await db.Runs.AsNoTracking()

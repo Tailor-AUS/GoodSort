@@ -277,6 +277,11 @@ public class Pass47OnDemandUberTests : IDisposable
                 .ToListAsync();
             var onlyRun = Assert.Single(activeRuns);
             Assert.Equal(3, onlyRun.Stops.Count);
+
+            // Clear the seeded duplicate so Step 7 tests clean cancellation down to 0 stops
+            var dupRow = await db.Households.FirstAsync(h => h.Name == "Moorooka Duplicate");
+            dupRow.BinIsOut = false;
+            await db.SaveChangesAsync();
         }
 
         // 7. Cancelling an opt-in removes the stop from the unclaimed run, updates AreaName & count,
