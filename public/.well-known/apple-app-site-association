@@ -1,0 +1,26 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": [
+          "REPLACE_WITH_APPLE_TEAM_ID.org.thegoodsort.app"
+        ],
+        "components": [
+          { "/": "/scan*", "comment": "Container photo and barcode scanner" },
+          { "/": "/brisbane/*", "comment": "Suburb landing pages and letterbox QR links" },
+          { "/": "/onboard*", "comment": "Household onboarding" },
+          { "/": "/sort*", "comment": "Member sorting dashboard" },
+          { "/": "/bags*", "comment": "4-stream home bag tagging" },
+          { "/": "/invite*", "comment": "Neighbour referral sharing" },
+          { "/": "/flyer*", "comment": "Printable street flyers" },
+          { "/": "/runner*", "comment": "Kerbside runner console" }
+        ]
+      }
+    ]
+  },
+  "webcredentials": {
+    "apps": [
+      "REPLACE_WITH_APPLE_TEAM_ID.org.thegoodsort.app"
+    ]
+  }
+}

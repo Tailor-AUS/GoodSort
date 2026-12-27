@@ -7,9 +7,16 @@
     "build": "next build",
     "start": "next start",
     "test": "node --experimental-strip-types --test \"lib/**/*.test.ts\"",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "ios:build": "node -e \"process.env.NEXT_PUBLIC_API_URL='https://api.livelyfield-64227152.eastasia.azurecontainerapps.io'; require('child_process').execSync('npm run build', { stdio: 'inherit' })\"",
+    "ios:sync": "npm run ios:build && npx cap sync ios",
+    "ios:open": "npx cap open ios"
   },
   "dependencies": {
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/haptics": "^9.0.0",
+    "@capacitor/status-bar": "^9.0.3",
     "@zxing/browser": "^0.1.5",
     "@zxing/library": "^0.21.3",
     "lucide-react": "^1.7.0",
@@ -20,6 +27,8 @@
     "react-dom": "19.2.4"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
+    "@capacitor/ios": "^9.2.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/qrcode": "^1.5.5",

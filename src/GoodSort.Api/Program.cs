@@ -286,6 +286,7 @@ string[] allowedOrigins =
     "https://www.thegoodsort.org",
     "https://thegoodsort.org",
     "https://kind-mushroom-0fe89a200.2.azurestaticapps.net",
+    "capacitor://localhost",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
     "http://localhost:3001",

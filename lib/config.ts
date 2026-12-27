@@ -116,9 +116,13 @@ export function readStoredProfileId(): string | undefined {
   return undefined;
 }
 
+const PROD_API_URL = "https://api.livelyfield-64227152.eastasia.azurecontainerapps.io";
+
 function resolveApiBase(): string {
   if (API_URL) return API_URL;
   if (typeof window !== "undefined") {
+    const protocol = window.location.protocol;
+    if (protocol === "capacitor:" || protocol === "ionic:") return PROD_API_URL;
     const host = window.location.hostname;
     if (host === "localhost" || host === "127.0.0.1") return "http://localhost:5113";
   }
@@ -131,9 +135,9 @@ export function apiUrl(path: string): string {
 }
 
 /** Persist ?r= / ?ref= in both sessionStorage and localStorage (30d TTL) so a neighbour invite survives tabs & restarts. */
-export function persistReferrerFromUrl(): void {
+export function persistReferrerFromUrl(search?: string): void {
   if (typeof window === "undefined") return;
-  const params = new URLSearchParams(window.location.search);
+  const params = new URLSearchParams(search ?? window.location.search);
   const r = asProfileId(params.get("r") || params.get("ref"));
   if (!r) return;
   try {
@@ -153,9 +157,9 @@ export function sanitizeNextPath(raw: string | null | undefined): string | undef
   return trimmed;
 }
 
-export function persistNextPathFromUrl(): void {
+export function persistNextPathFromUrl(search?: string): void {
   if (typeof window === "undefined") return;
-  const next = sanitizeNextPath(new URLSearchParams(window.location.search).get("next"));
+  const next = sanitizeNextPath(new URLSearchParams(search ?? window.location.search).get("next"));
   if (next) {
     try { sessionStorage.setItem(NEXT_PATH_KEY, next); } catch { /* ignore */ }
   }
@@ -174,9 +178,9 @@ export function consumeNextPath(): string | undefined {
 }
 
 /** Persist ?day=friday so the same recycling night survives OTP → onboard. */
-export function persistDayFromUrl(): void {
+export function persistDayFromUrl(search?: string): void {
   if (typeof window === "undefined") return;
-  const day = parseDayParam(new URLSearchParams(window.location.search).get("day"));
+  const day = parseDayParam(new URLSearchParams(search ?? window.location.search).get("day"));
   if (day != null) sessionStorage.setItem(DAY_HINT_KEY, String(day));
 }
 
@@ -198,9 +202,9 @@ export function sanitizeCampaignSource(raw: string | null | undefined): string |
   return trimmed;
 }
 
-export function persistCampaignFromUrl(): string | undefined {
+export function persistCampaignFromUrl(search?: string): string | undefined {
   if (typeof window === "undefined") return undefined;
-  const params = new URLSearchParams(window.location.search);
+  const params = new URLSearchParams(search ?? window.location.search);
   const src = sanitizeCampaignSource(params.get("src") || params.get("utm_source"));
   if (!src) return undefined;
   try {
@@ -221,11 +225,11 @@ export function readCampaignSource(): string | undefined {
   }
 }
 
-export function persistWaitlistFromUrl(): void {
-  persistReferrerFromUrl();
-  persistDayFromUrl();
-  persistNextPathFromUrl();
-  persistCampaignFromUrl();
+export function persistWaitlistFromUrl(search?: string): void {
+  persistReferrerFromUrl(search);
+  persistDayFromUrl(search);
+  persistNextPathFromUrl(search);
+  persistCampaignFromUrl(search);
 }
 
 export function writeDayHint(day: number): void {
