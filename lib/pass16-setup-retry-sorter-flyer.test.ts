@@ -69,10 +69,12 @@ test("SorterSheet prompts collecting households missing payout details and uses 
   }
 });
 
-test("Household BinOutToggle exposes switch role and aria-checked, and /flyer uses honest Earn 8¢ / Can badge", () => {
+test("Household PickupRequestCard exposes switch role and aria-checked, and /flyer uses honest Earn 8¢ / Can badge", () => {
   const hhSrc = readFileSync(join(ROOT, "app", "household", "page.tsx"), "utf8");
-  assert.match(hhSrc, /role="switch"/);
-  assert.match(hhSrc, /aria-checked=\{hh\.binIsOut\}/);
+  assert.match(hhSrc, /<PickupRequestCard/);
+  const cardSrc = readFileSync(join(ROOT, "app", "components", "shared", "pickup-request-card.tsx"), "utf8");
+  assert.match(cardSrc, /role="switch"/);
+  assert.match(cardSrc, /aria-checked=\{pickupRequested\}/);
 
   const flyerSrc = readFileSync(join(ROOT, "app", "flyer", "page.tsx"), "utf8");
   assert.match(flyerSrc, /Earn 8¢ \/ Can/);

@@ -25,6 +25,8 @@ export const TRACKED_EVENTS = [
   "payout_details_saved",
   "bag_tagged",
   "flyer_printed",
+  "pickup_requested",
+  "pickup_cancelled",
   "invite_whatsapp",
   "invite_sms",
   "invite_share",

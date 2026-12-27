@@ -5,20 +5,20 @@ using Microsoft.EntityFrameworkCore;
 namespace GoodSort.Api.Services;
 
 /// <summary>
-/// Background service that runs every 30 minutes to:
-/// 1. Cluster collecting households (bags on kerb or scanned volume) into runs
-/// 2. Post runs to marketplace when payout ≥ $20 threshold
-/// 3. Add "bin on the kerb" households to nearby runs
-/// 4. Re-price unclaimed runs every 30 minutes
-/// 5. Expire old unclaimed runs after 24hrs
-///
-/// Waitlisted / allocated streets never generate a run. Scan volume is
-/// optional — a collecting household that bags out on the kerb is enough.
+/// Background service that runs every 30 minutes (or on-demand when households opt in / cancel) to:
+/// 1. Expire old unclaimed runs and reclaim stale claims
+/// 2. Prune cancelled household stops (BinIsOut == false) from unclaimed runs safely under atomic claim guards
+/// 3. Absorb newly opted-in households into nearby open runs within 5 km
+/// 4. Cluster free opted-in households by 3 km proximity into runs &amp; post when payout >= minPayoutCents
+/// 5. Re-price unclaimed runs every 30 minutes
 /// </summary>
 public class RunGenerationService : BackgroundService
 {
     private readonly IServiceProvider _services;
     private readonly ILogger<RunGenerationService> _logger;
+    private readonly SemaphoreSlim _localPassLock = new(1, 1);
+    private readonly SemaphoreSlim _wakeSignal = new(0, 1);
+    private int _rerunRequested;
     private DateTime _lastRepriceAt = DateTime.MinValue;
 
     public RunGenerationService(IServiceProvider services, ILogger<RunGenerationService> logger)
@@ -28,6 +28,18 @@ public class RunGenerationService : BackgroundService
     }
 
     private const string LeaseName = "run-generation";
+
+    private void SignalWake()
+    {
+        try
+        {
+            if (_wakeSignal.CurrentCount == 0) _wakeSignal.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+            /* already signalled */
+        }
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -42,48 +54,280 @@ public class RunGenerationService : BackgroundService
                 _logger.LogError(ex, "RunGenerationService error");
             }
 
-            await Task.Delay(TimeSpan.FromMinutes(30), stoppingToken);
+            var wokenEarly = await _wakeSignal.WaitAsync(TimeSpan.FromMinutes(30), stoppingToken);
+            if (wokenEarly)
+            {
+                // Brief pause so any concurrent lease holder on another replica finishes cleanly.
+                await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
+            }
         }
     }
 
     public async Task<(bool AcquiredLease, int AvailableRuns)> TriggerNowAsync(
         CancellationToken ct = default,
-        bool forcePilotCollecting = false)
+        bool forcePilotCollecting = false,
+        bool waitIfBusy = false)
     {
-        using var scope = _services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<GoodSortDbContext>();
-        var pricing = scope.ServiceProvider.GetRequiredService<PricingService>();
-        var config = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+        // Serialize in-process callers before touching the distributed SingletonLease so
+        // concurrent requests on the same replica can never overlap or prematurely release
+        // an in-flight pass's lease.
+        var localAcquired = waitIfBusy
+            ? await _localPassLock.WaitAsync(TimeSpan.FromSeconds(5), ct)
+            : await _localPassLock.WaitAsync(TimeSpan.Zero, ct);
 
-        if (!await SingletonLease.TryAcquire(db, LeaseName, TimeSpan.FromMinutes(60), ct: ct))
+        if (!localAcquired)
         {
-            _logger.LogDebug("Another replica holds {Lease}; skipping this pass", LeaseName);
-            var existingAvailable = await db.Runs.CountAsync(r => r.Status == "available", ct);
+            Interlocked.Exchange(ref _rerunRequested, 1);
+            SignalWake();
+            using var busyScope = _services.CreateScope();
+            var busyDb = busyScope.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            var existingAvailable = await busyDb.Runs.CountAsync(r => r.Status == "available", ct);
             return (false, existingAvailable);
         }
 
         try
         {
-            var minPayoutCents = ResolveMinPayoutCents(config);
-            await ExpireOldRuns(db, pricing, minPayoutCents);
-            await AbsorbFullBinHouseholds(db, pricing, minPayoutCents);
-            await GenerateRuns(db, pricing, minPayoutCents, forcePilotCollecting);
+            using var scope = _services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            var pricing = scope.ServiceProvider.GetRequiredService<PricingService>();
+            var config = scope.ServiceProvider.GetRequiredService<IConfiguration>();
 
-            if ((DateTime.UtcNow - _lastRepriceAt).TotalMinutes >= 30)
+            // Unique holder per pass so even multiple instances in the same process cannot
+            // re-enter or release another pass's distributed lease.
+            var passHolder = Guid.NewGuid();
+            var acquired = await SingletonLease.TryAcquire(db, LeaseName, TimeSpan.FromMinutes(60), holder: passHolder, ct: ct);
+            if (!acquired && waitIfBusy)
             {
-                await pricing.RepriceAvailableRuns(minPayoutCents);
-                _lastRepriceAt = DateTime.UtcNow;
+                // Another replica holds the distributed lease. Retry briefly so opt-in / cancel
+                // changes reconcile immediately instead of waiting for the 30-minute timer.
+                for (var attempt = 0; attempt < 5 && !acquired && !ct.IsCancellationRequested; attempt++)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(150), ct);
+                    acquired = await SingletonLease.TryAcquire(db, LeaseName, TimeSpan.FromMinutes(60), holder: passHolder, ct: ct);
+                }
             }
 
-            var availableCount = await db.Runs.CountAsync(r => r.Status == "available", ct);
-            return (true, availableCount);
+            if (!acquired)
+            {
+                Interlocked.Exchange(ref _rerunRequested, 1);
+                SignalWake();
+                _logger.LogDebug("Another replica holds {Lease}; queued follow-up pass", LeaseName);
+                var existingAvailable = await db.Runs.CountAsync(r => r.Status == "available", ct);
+                return (false, existingAvailable);
+            }
+
+            try
+            {
+                var minPayoutCents = ResolveMinPayoutCents(config);
+                var iterations = 0;
+                do
+                {
+                    if (!forcePilotCollecting)
+                        Interlocked.Exchange(ref _rerunRequested, 0);
+                    iterations++;
+
+                    await ExpireOldRuns(db, pricing, minPayoutCents);
+                    if (!forcePilotCollecting)
+                    {
+                        await PruneCancelledStops(db, pricing, minPayoutCents);
+                    }
+                    await AbsorbFullBinHouseholds(db, pricing, minPayoutCents);
+                    await GenerateRuns(db, pricing, minPayoutCents, forcePilotCollecting);
+
+                    if ((DateTime.UtcNow - _lastRepriceAt).TotalMinutes >= 30)
+                    {
+                        await pricing.RepriceAvailableRuns(minPayoutCents);
+                        _lastRepriceAt = DateTime.UtcNow;
+                    }
+                }
+                while (!forcePilotCollecting && iterations < 3 && Interlocked.Exchange(ref _rerunRequested, 0) == 1);
+
+                if (Volatile.Read(ref _rerunRequested) == 1)
+                {
+                    SignalWake();
+                }
+
+                var availableCount = await db.Runs.CountAsync(r => r.Status == "available", ct);
+                return (true, availableCount);
+            }
+            finally
+            {
+                // Hand it back rather than making the next pass wait out
+                // the whole TTL. Use CancellationToken.None so a client disconnect
+                // or cancellation never strands the city-wide lease for 60 minutes.
+                await SingletonLease.Release(db, LeaseName, holder: passHolder, ct: CancellationToken.None);
+            }
         }
         finally
         {
-            // Hand it back rather than making the next pass wait out
-            // the whole TTL. Expiry remains the real safety net.
-            await SingletonLease.Release(db, LeaseName, ct: ct);
+            _localPassLock.Release();
         }
+    }
+
+    /// <summary>
+    /// Removes stops belonging to households that cancelled pickup (BinIsOut == false)
+    /// from any UNCLAIMED run, using durable database state (BinIsOut) and
+    /// StatusClaim.TryLockUnclaimedRunForReconcile inside an atomic transaction so a
+    /// concurrent runner claim can never be overwritten and multi-replica passes stay consistent.
+    /// Recomputes route distance, duration, weight, centroid, AreaName, and CalculateRate.
+    /// </summary>
+    private async Task PruneCancelledStops(GoodSortDbContext db, PricingService pricing, int minPayoutCents)
+    {
+        // Load candidate non-admin-staged unclaimed stops without tracking so ExecuteUpdateAsync stays clean.
+        // Admin-staged pilot stops (AdminStaged == true) stay intact while BinIsOut == false unless the
+        // household explicitly cancels pickup (which clears AdminStaged in SQL).
+        var candidateStops = await db.RunStops.AsNoTracking()
+            .Where(s => !s.AdminStaged
+                     && RunLifecycle.Unclaimed.Contains(s.Run.Status)
+                     && s.Run.RunnerId == null)
+            .Select(s => new { s.RunId, s.BinId })
+            .ToListAsync();
+        if (candidateStops.Count == 0) return;
+
+        var binIds = candidateStops.Select(s => s.BinId).Distinct().ToList();
+        var binToHh = await db.Bins.AsNoTracking()
+            .Where(b => binIds.Contains(b.Id) && b.HouseholdId.HasValue)
+            .ToDictionaryAsync(b => b.Id, b => b.HouseholdId!.Value);
+        if (binToHh.Count == 0) return;
+
+        var hhIds = binToHh.Values.Distinct().ToList();
+        var hhStates = await db.Households.AsNoTracking()
+            .Where(h => hhIds.Contains(h.Id))
+            .Select(h => new { h.Id, h.BinIsOut })
+            .ToDictionaryAsync(h => h.Id);
+
+        var cancelledBinIds = new HashSet<Guid>();
+        foreach (var (binId, hhId) in binToHh)
+        {
+            if (hhStates.TryGetValue(hhId, out var st) && !st.BinIsOut)
+                cancelledBinIds.Add(binId);
+        }
+        if (cancelledBinIds.Count == 0) return;
+
+        var affectedRunIds = candidateStops
+            .Where(s => cancelledBinIds.Contains(s.BinId))
+            .Select(s => s.RunId)
+            .Distinct()
+            .ToList();
+
+        foreach (var runId in affectedRunIds)
+        {
+            db.ChangeTracker.Clear();
+            await Atomic.RunAsync(db, async () =>
+            {
+                if (!await StatusClaim.TryLockUnclaimedRunForReconcile(db, runId))
+                    return false;
+
+                var run = await db.Runs
+                    .Include(r => r.Stops)
+                    .Include(r => r.DropPoint)
+                    .FirstOrDefaultAsync(r => r.Id == runId && r.Status == "reconciling");
+                if (run is null) return false;
+
+                // Re-verify live BinIsOut inside the reconcile lock so a concurrent re-opt-in
+                // cannot be pruned by a stale pre-lock read.
+                var lockCandidateStops = run.Stops
+                    .Where(s => !s.AdminStaged && cancelledBinIds.Contains(s.BinId))
+                    .ToList();
+                var toRemove = new List<RunStop>();
+                if (lockCandidateStops.Count > 0)
+                {
+                    var lockHhIds = lockCandidateStops
+                        .Select(s => binToHh.TryGetValue(s.BinId, out var hid) ? hid : (Guid?)null)
+                        .Where(hid => hid.HasValue)
+                        .Select(hid => hid!.Value)
+                        .Distinct()
+                        .ToList();
+                    var liveOutMap = await db.Households.AsNoTracking()
+                        .Where(h => lockHhIds.Contains(h.Id))
+                        .ToDictionaryAsync(h => h.Id, h => h.BinIsOut);
+                    toRemove = lockCandidateStops
+                        .Where(s => binToHh.TryGetValue(s.BinId, out var hid)
+                                 && liveOutMap.TryGetValue(hid, out var isOut)
+                                 && !isOut)
+                        .ToList();
+                }
+
+                if (toRemove.Count == 0)
+                {
+                    run.Status = run.EstimatedPayoutCents >= minPayoutCents ? "available" : "below_threshold";
+                    await db.SaveChangesAsync();
+                    return false;
+                }
+
+                foreach (var stop in toRemove)
+                {
+                    run.Stops.Remove(stop);
+                    db.RunStops.Remove(stop);
+                }
+
+                if (run.Stops.Count == 0)
+                {
+                    run.Status = "expired";
+                    run.EstimatedContainers = 0;
+                    run.EstimatedPayoutCents = 0;
+                    run.EstimatedWeightKg = 0;
+                    run.EstimatedDistanceKm = 0;
+                    run.EstimatedDurationMin = 0;
+                    run.Materials = new MaterialBreakdown();
+                }
+                else
+                {
+                    var orderedStops = run.Stops.OrderBy(s => s.Sequence).ToList();
+                    for (var i = 0; i < orderedStops.Count; i++) orderedStops[i].Sequence = i;
+
+                    run.EstimatedContainers = orderedStops.Sum(s => s.EstimatedContainers);
+                    run.Materials = new MaterialBreakdown
+                    {
+                        Aluminium = orderedStops.Sum(s => s.Materials?.Aluminium ?? 0),
+                        Pet = orderedStops.Sum(s => s.Materials?.Pet ?? 0),
+                        Glass = orderedStops.Sum(s => s.Materials?.Glass ?? 0),
+                        Other = orderedStops.Sum(s => s.Materials?.Other ?? 0),
+                    };
+                    run.EstimatedWeightKg = run.Materials.Aluminium * 0.015
+                                          + run.Materials.Pet * 0.025
+                                          + run.Materials.Glass * 0.300
+                                          + run.Materials.Other * 0.020;
+                    run.CentroidLat = orderedStops.Average(s => s.Lat);
+                    run.CentroidLng = orderedStops.Average(s => s.Lng);
+                    var routeDistance = run.DropPoint is not null
+                        ? EstimateStopRouteDistance(orderedStops, run.DropPoint)
+                        : run.EstimatedDistanceKm;
+                    run.EstimatedDistanceKm = routeDistance;
+                    run.EstimatedDurationMin = (int)(orderedStops.Count * 1 + routeDistance * 2 + 25);
+
+                    var remBinIds = orderedStops.Select(s => s.BinId).Distinct().ToList();
+                    var remBins = await db.Bins.AsNoTracking()
+                        .Where(b => remBinIds.Contains(b.Id) && b.HouseholdId.HasValue)
+                        .ToDictionaryAsync(b => b.Id, b => b.HouseholdId!.Value);
+                    var remHhIds = remBins.Values.Distinct().ToList();
+                    var remHhs = remHhIds.Count == 0
+                        ? new Dictionary<Guid, string?>()
+                        : await db.Households.AsNoTracking()
+                            .Where(x => remHhIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, x => x.Suburb);
+                    var suburbEntries = orderedStops
+                        .Select(s => remBins.TryGetValue(s.BinId, out var hid) && remHhs.TryGetValue(hid, out var sub)
+                            ? (Suburb: sub, Containers: s.EstimatedContainers)
+                            : (Suburb: (string?)null, Containers: 0))
+                        .Where(x => BinDayService.CanonicalSuburb(x.Suburb) is not null)
+                        .ToList();
+                    if (suburbEntries.Count > 0)
+                        run.AreaName = RunCluster.ProximityAreaName(suburbEntries, x => x.Suburb, x => x.Containers);
+
+                    var repriced = await pricing.CalculateRate(run);
+                    run.PerContainerCents = repriced.PerContainerCents;
+                    run.EstimatedPayoutCents = repriced.EstimatedPayoutCents;
+                    run.PricingTier = repriced.PricingTier;
+                    run.LastPricedAt = DateTime.UtcNow;
+                    run.Status = run.EstimatedPayoutCents >= minPayoutCents ? "available" : "below_threshold";
+                }
+
+                await db.SaveChangesAsync();
+                return true;
+            });
+        }
+        db.ChangeTracker.Clear();
     }
 
     public static readonly TimeSpan StaleClaimWindow = TimeSpan.FromHours(24);
@@ -155,59 +399,52 @@ public class RunGenerationService : BackgroundService
         int minPayoutCents,
         bool forcePilotCollecting = false)
     {
-        // Find all bins with pending containers NOT already in an active run
+        // Find all bins with pending containers NOT already in an active run,
+        // and collect every physical street address already held by ANY active/open run
+        // so duplicate accounts at the same house can never spawn a second stop in another run.
         var activeBinIds = await db.RunStops
             .Where(s => RunLifecycle.HoldsBin.Contains(s.Run.Status))
             .Select(s => s.BinId)
             .Distinct()
             .ToListAsync();
+        var activeRunHouseKeys = await LoadActiveRunHouseKeysAsync(db, activeBinIds);
 
-        var notServiceable = await db.Households
-            .Where(h => h.BinStatus == BinStatuses.Waitlisted || h.BinStatus == BinStatuses.Allocated)
+        var excludedHouseholds = await db.Households
+            .Where(h => (h.BinStatus == BinStatuses.Waitlisted || h.BinStatus == BinStatuses.Allocated)
+                        && !(h.BinIsOut && h.PendingContainers >= 1 && h.Type != "unit_complex"))
             .Select(h => h.Id)
             .ToListAsync();
 
         var candidates = await db.Bins
             .Where(b => b.Status == "active"
                      && !activeBinIds.Contains(b.Id)
-                     && (b.HouseholdId == null || !notServiceable.Contains(b.HouseholdId.Value)))
+                     && (b.HouseholdId == null || !excludedHouseholds.Contains(b.HouseholdId.Value)))
             .ToListAsync();
         var householdIds = candidates.Where(b => b.HouseholdId.HasValue).Select(b => b.HouseholdId!.Value).Distinct().ToList();
         var households = await db.Households
             .Where(h => householdIds.Contains(h.Id))
             .ToDictionaryAsync(h => h.Id);
 
-        // Suburb-level readiness: households that have NOT explicitly placed bags on the kerb
-        // (BinIsOut == false) are only bundled into a new run once their suburb pool reaches
-        // WaitlistDensity.LiveThreshold (1,000 containers) across >= MinHouseholdsForRun (3)
-        // distinct physical street addresses. Households with BinIsOut == true are ready now.
-        var allSuburbRows = await db.Households.AsNoTracking()
-            .Where(h => h.Type != "unit_complex" && h.Suburb != null)
-            .Select(h => new { h.Id, h.Suburb, h.Address, h.Street, h.PendingContainers })
-            .ToListAsync();
-        var dispatchableSuburbs = allSuburbRows
-            .Select(r => new
-            {
-                Suburb = BinDayService.CanonicalSuburb(r.Suburb),
-                HouseKey = WaitlistJoin.PhysicalHouseKey(r.Suburb, r.Address, r.Street) ?? r.Id.ToString("N"),
-                Containers = Math.Max(0, r.PendingContainers),
-            })
-            .Where(r => r.Suburb is not null)
-            .GroupBy(r => r.Suburb!)
-            .Where(g => WaitlistDensity.CanDispatch(g.Sum(x => x.Containers), g.Select(x => x.HouseKey).Distinct().Count()))
-            .Select(g => g.Key)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
+        // On-demand opt-in readiness (Uber model):
+        // - Any residential household that explicitly opted in ("Request Pickup", BinIsOut == true)
+        //   joins a 3 km proximity cluster immediately (serviceable homes always; waitlisted/allocated
+        //   homes once they have at least 1 scanned container and a canonical suburb).
+        // - Households with BinIsOut == false are never auto-dispatched in the background; only an
+        //   explicit admin pilot pass (forcePilotCollecting == true) stages serviceable homes.
         var readyBins = candidates
             .Where(b =>
             {
                 if (b.HouseholdId is null) return b.PendingContainers >= 1;
                 if (!households.TryGetValue(b.HouseholdId.Value, out var hh)) return false;
-                if (!BinStatuses.IsServiceable(hh.BinStatus)) return false;
-                if (hh.BinIsOut) return true;
-                if (forcePilotCollecting) return b.PendingContainers >= 1 || hh.PendingContainers >= 1;
-                var canonSuburb = BinDayService.CanonicalSuburb(hh.Suburb);
-                return b.PendingContainers >= 1 && canonSuburb is not null && dispatchableSuburbs.Contains(canonSuburb);
+                var isServiceable = BinStatuses.IsServiceable(hh.BinStatus);
+                var isUnitComplex = string.Equals(hh.Type, "unit_complex", StringComparison.OrdinalIgnoreCase);
+                if (hh.BinIsOut && !isUnitComplex)
+                {
+                    if (isServiceable) return true;
+                    return Math.Max(b.PendingContainers, hh.PendingContainers) >= 1
+                        && WaitlistDensity.CanAllocateSuburb(hh.Suburb);
+                }
+                return forcePilotCollecting && isServiceable && (b.PendingContainers >= 1 || hh.PendingContainers >= 1);
             })
             .OrderByDescending(b => HouseholdCredit.EstimatedContainers(b.PendingContainers))
             .ToList();
@@ -218,13 +455,15 @@ public class RunGenerationService : BackgroundService
         if (dropPoint == null) return;
 
         var clusters = new List<(List<Bin> Bins, string Area)>();
-        foreach (var group in RunCluster.GroupByStreet(
+        foreach (var (groupBins, areaName) in RunCluster.ClusterByProximity(
             readyBins.Where(b => b.HouseholdId.HasValue),
+            b => RunCluster.HasValidCoords(b.Lat, b.Lng) ? b.Lat : households[b.HouseholdId!.Value].Lat,
+            b => RunCluster.HasValidCoords(b.Lat, b.Lng) ? b.Lng : households[b.HouseholdId!.Value].Lng,
             b => households[b.HouseholdId!.Value].Suburb,
-            b => households[b.HouseholdId!.Value].CouncilCollectionDay))
+            b => HouseholdCredit.EstimatedContainers(b.PendingContainers),
+            RunCluster.ProximityRadiusKm))
         {
-            var hh = households[group[0].HouseholdId!.Value];
-            clusters.Add((group.ToList(), RunCluster.AreaName(hh.Suburb, hh.CouncilCollectionDay)));
+            clusters.Add((groupBins, areaName));
         }
 
         var publicBins = readyBins.Where(b => b.HouseholdId is null).ToList();
@@ -246,11 +485,12 @@ public class RunGenerationService : BackgroundService
             clusters.Add((cluster, ExtractSuburb(cluster[0].Address)));
         }
 
+        var seenHouseKeys = new HashSet<string>(activeRunHouseKeys, StringComparer.OrdinalIgnoreCase);
         foreach (var (rawCluster, areaName) in clusters)
         {
-            // Deduplicate stops by physical street address so duplicate accounts at one house
-            // never dispatch a Runner to 3 identical stops at the same gate.
-            var seenHouseKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Deduplicate stops by physical street address across both existing active/open
+            // runs and this pass's newly formed clusters so duplicate accounts at one house
+            // never dispatch a Runner to identical stops at the same gate.
             var cluster = new List<Bin>();
             foreach (var bin in rawCluster)
             {
@@ -311,11 +551,18 @@ public class RunGenerationService : BackgroundService
             var sequence = 0;
             foreach (var bin in cluster)
             {
-                var stopAddress = bin.HouseholdId.HasValue
-                    && households.TryGetValue(bin.HouseholdId.Value, out var binHh)
-                    && !string.IsNullOrWhiteSpace(binHh.Address)
-                        ? binHh.Address
-                        : bin.Address;
+                Household? binHh = null;
+                if (bin.HouseholdId.HasValue)
+                    households.TryGetValue(bin.HouseholdId.Value, out binHh);
+
+                // Mark stops staged by explicit admin pilot generation without forcing
+                // binHh.BinIsOut = true, so SendRunClaimedBagOutAlert still emails unnotified
+                // kerbs and bag updates cannot accidentally prune admin-staged pilot runs.
+                var adminStaged = forcePilotCollecting && binHh is not null && !binHh.BinIsOut;
+
+                var stopAddress = binHh is not null && !string.IsNullOrWhiteSpace(binHh.Address)
+                    ? binHh.Address
+                    : bin.Address;
                 run.Stops.Add(new RunStop
                 {
                     BinId = bin.Id,
@@ -331,6 +578,7 @@ public class RunGenerationService : BackgroundService
                         Other = bin.Materials.Other,
                     },
                     Sequence = sequence++,
+                    AdminStaged = adminStaged,
                 });
             }
 
@@ -383,16 +631,51 @@ public class RunGenerationService : BackgroundService
         var fullHouseholdIds = fullBins.Select(b => b.HouseholdId!.Value).ToList();
         var flaggedHouseholds = await db.Households
             .Where(h => fullHouseholdIds.Contains(h.Id) && h.BinIsOut
-                     && BinStatuses.Serviceable.Contains(h.BinStatus))
+                     && h.Type != "unit_complex"
+                     && (BinStatuses.Serviceable.Contains(h.BinStatus)
+                         || (h.PendingContainers >= 1 && h.Suburb != null)))
             .ToListAsync();
+
+        // Sort flaggedHouseholds descending by container count so if legacy duplicate
+        // accounts exist at the same physical street address, the largest stop wins.
+        var binByHhId = fullBins
+            .GroupBy(b => b.HouseholdId!.Value)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(b => b.PendingContainers).First());
+
+        flaggedHouseholds = flaggedHouseholds
+            .Where(h => BinStatuses.IsServiceable(h.BinStatus) || WaitlistDensity.CanAllocateSuburb(h.Suburb))
+            .OrderByDescending(h => binByHhId.TryGetValue(h.Id, out var b)
+                ? HouseholdCredit.EstimatedContainers(b.PendingContainers)
+                : 0)
+            .ThenBy(h => h.Id)
+            .ToList();
 
         if (flaggedHouseholds.Count == 0) return;
 
         // Find nearby available/below_threshold runs to absorb them into
         var openRuns = await db.Runs
             .Include(r => r.Stops)
-            .Where(r => RunLifecycle.Unclaimed.Contains(r.Status))
+            .Include(r => r.DropPoint)
+            .Where(r => RunLifecycle.Unclaimed.Contains(r.Status) && r.RunnerId == null)
             .ToListAsync();
+
+        var existingStopBinIds = openRuns.SelectMany(r => r.Stops.Select(s => s.BinId)).Distinct().ToList();
+        var existingStopBins = existingStopBinIds.Count == 0
+            ? new Dictionary<Guid, Guid?>()
+            : await db.Bins.AsNoTracking()
+                .Where(b => existingStopBinIds.Contains(b.Id))
+                .ToDictionaryAsync(b => b.Id, b => b.HouseholdId);
+        var existingStopHhIds = existingStopBins.Values.Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToList();
+        var existingStopHhs = existingStopHhIds.Count == 0
+            ? new Dictionary<Guid, Household>()
+            : await db.Households.AsNoTracking()
+                .Where(h => existingStopHhIds.Contains(h.Id))
+                .ToDictionaryAsync(h => h.Id);
+
+        // Deduplicate physical addresses globally across ALL active/open runs (HoldsBin),
+        // not just the single nearest run, so a second account at an already-scheduled address
+        // never slips into another run.
+        var activeRunHouseKeys = await LoadActiveRunHouseKeysAsync(db, activeBinIds);
 
         var touchedRuns = new HashSet<Run>();
         var absorbed = 0;
@@ -400,6 +683,7 @@ public class RunGenerationService : BackgroundService
         {
             var bin = fullBins.FirstOrDefault(b => b.HouseholdId == hh.Id);
             if (bin is null) continue;
+            if (!RunCluster.HasValidCoords(hh.Lat, hh.Lng)) continue;
 
             // Find the nearest open run within 5km
             var nearestRun = openRuns
@@ -409,6 +693,10 @@ public class RunGenerationService : BackgroundService
                 .FirstOrDefault();
 
             if (nearestRun is null) continue;
+
+            var houseKey = WaitlistJoin.PhysicalHouseKey(hh.Suburb, hh.Address, hh.Street);
+            if (houseKey is not null && !activeRunHouseKeys.Add(houseKey))
+                continue;
 
             var addedContainers = HouseholdCredit.EstimatedContainers(bin.PendingContainers);
 
@@ -435,6 +723,8 @@ public class RunGenerationService : BackgroundService
             };
             db.RunStops.Add(newStop);
             nearestRun.Run.Stops.Add(newStop);
+            existingStopBins[bin.Id] = hh.Id;
+            existingStopHhs[hh.Id] = hh;
 
             nearestRun.Run.EstimatedContainers += addedContainers;
             nearestRun.Run.EstimatedDurationMin += 1; // +1 min for the extra stop
@@ -461,6 +751,27 @@ public class RunGenerationService : BackgroundService
 
         foreach (var run in touchedRuns)
         {
+            var orderedStops = run.Stops.OrderBy(s => s.Sequence).ToList();
+            if (run.DropPoint is not null && orderedStops.Count > 0)
+            {
+                var routeDistance = EstimateStopRouteDistance(orderedStops, run.DropPoint);
+                run.EstimatedDistanceKm = routeDistance;
+                run.EstimatedDurationMin = (int)(orderedStops.Count * 1 + routeDistance * 2 + 25);
+            }
+
+            var stopSuburbs = orderedStops
+                .Select(s => existingStopBins.TryGetValue(s.BinId, out var hid)
+                    && hid.HasValue
+                    && existingStopHhs.TryGetValue(hid.Value, out var shh)
+                        ? (Suburb: shh.Suburb, Containers: s.EstimatedContainers)
+                        : (Suburb: (string?)null, Containers: 0))
+                .Where(x => BinDayService.CanonicalSuburb(x.Suburb) is not null)
+                .ToList();
+            if (stopSuburbs.Count > 0)
+            {
+                run.AreaName = RunCluster.ProximityAreaName(stopSuburbs, x => x.Suburb, x => x.Containers);
+            }
+
             var result = await pricing.CalculateRate(run);
             run.PerContainerCents = result.PerContainerCents;
             run.EstimatedPayoutCents = result.EstimatedPayoutCents;
@@ -476,6 +787,26 @@ public class RunGenerationService : BackgroundService
             await db.SaveChangesAsync();
     }
 
+    private static async Task<HashSet<string>> LoadActiveRunHouseKeysAsync(GoodSortDbContext db, List<Guid> activeBinIds)
+    {
+        if (activeBinIds.Count == 0) return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var activeHhIds = await db.Bins.AsNoTracking()
+            .Where(b => activeBinIds.Contains(b.Id) && b.HouseholdId.HasValue)
+            .Select(b => b.HouseholdId!.Value)
+            .Distinct()
+            .ToListAsync();
+        if (activeHhIds.Count == 0) return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var activeHhs = await db.Households.AsNoTracking()
+            .Where(h => activeHhIds.Contains(h.Id))
+            .Select(h => new { h.Suburb, h.Address, h.Street })
+            .ToListAsync();
+        return activeHhs
+            .Select(h => WaitlistJoin.PhysicalHouseKey(h.Suburb, h.Address, h.Street))
+            .Where(k => k is not null)
+            .Select(k => k!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
     private static double EstimateRouteDistance(List<Bin> bins, Depot dropPoint)
     {
         if (bins.Count == 0) return 0;
@@ -483,6 +814,16 @@ public class RunGenerationService : BackgroundService
         for (var i = 0; i < bins.Count - 1; i++)
             total += Haversine(bins[i].Lat, bins[i].Lng, bins[i + 1].Lat, bins[i + 1].Lng);
         total += Haversine(bins[^1].Lat, bins[^1].Lng, dropPoint.Lat, dropPoint.Lng);
+        return Math.Round(total * 1.4, 1);
+    }
+
+    private static double EstimateStopRouteDistance(List<RunStop> stops, Depot dropPoint)
+    {
+        if (stops.Count == 0) return 0;
+        var total = Haversine(dropPoint.Lat, dropPoint.Lng, stops[0].Lat, stops[0].Lng);
+        for (var i = 0; i < stops.Count - 1; i++)
+            total += Haversine(stops[i].Lat, stops[i].Lng, stops[i + 1].Lat, stops[i + 1].Lng);
+        total += Haversine(stops[^1].Lat, stops[^1].Lng, dropPoint.Lat, dropPoint.Lng);
         return Math.Round(total * 1.4, 1);
     }
 

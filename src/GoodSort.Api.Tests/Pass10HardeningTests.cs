@@ -304,11 +304,11 @@ public class Pass10HardeningTests : IClassFixture<OpaqueBoxHost>
         var hhRes = await sorterClient.PostAsJsonAsync("/api/households", new
         {
             name = "Staged Kerb Home",
-            address = "88 Ekibin Road East, Annerley QLD 4103",
-            suburb = "ANNERLEY",
-            street = "EKIBIN ROAD EAST",
-            lat = -27.515,
-            lng = 153.038,
+            address = "88 Sandgate Road, Clayfield QLD 4011",
+            suburb = "CLAYFIELD",
+            street = "SANDGATE ROAD",
+            lat = -27.417,
+            lng = 153.058,
             type = "residential",
             councilCollectionDay = 2,
             councilArea = "Brisbane City",
@@ -359,9 +359,9 @@ public class Pass10HardeningTests : IClassFixture<OpaqueBoxHost>
             var run = new Run
             {
                 DropPointId = depot.Id,
-                AreaName = "ANNERLEY",
-                CentroidLat = -27.515,
-                CentroidLng = 153.038,
+                AreaName = "CLAYFIELD",
+                CentroidLat = -27.417,
+                CentroidLng = 153.058,
                 EstimatedContainers = 100,
                 PerContainerCents = 3,
                 EstimatedPayoutCents = 300,
@@ -372,8 +372,8 @@ public class Pass10HardeningTests : IClassFixture<OpaqueBoxHost>
             {
                 RunId = run.Id,
                 BinId = bin.Id,
-                Lat = -27.515,
-                Lng = 153.038,
+                Lat = -27.417,
+                Lng = 153.058,
                 EstimatedContainers = 100,
                 Sequence = 1,
             };

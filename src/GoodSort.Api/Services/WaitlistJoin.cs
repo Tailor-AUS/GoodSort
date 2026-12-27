@@ -53,11 +53,11 @@ public static partial class WaitlistJoin
         if (!HasStreetNumber(h.Address))
             return "Include your street number (for example, 12 Beaudesert Rd) so a Runner can find your kerb.";
         if (BinDayService.CanonicalSuburb(h.Suburb) is null)
-            return "Pick your suburb and recycling day so we can put you on a street waitlist.";
-        if (h.CouncilCollectionDay is null or < 0 or > 6)
-            return "Pick your suburb and recycling day so we can put you on a street waitlist.";
+            return "Pick your suburb so we can match you with nearby Runners.";
+        if (h.CouncilCollectionDay is < 0 or > 6)
+            return "Collection day must be between 0 (Sunday) and 6 (Saturday) when provided.";
         if (!h.AccessConsent)
-            return "Tick the box so we can contact you when we launch your street.";
+            return "Tick the box so we can collect when you opt in for pickup.";
         return null;
     }
 }

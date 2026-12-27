@@ -113,6 +113,38 @@ public static class StatusClaim
     }
 
     /// <summary>
+    /// Atomically transitions an unclaimed marketplace run (RunnerId == null and Status in
+    /// available/below_threshold) into transient "reconciling" state inside an Atomic
+    /// transaction so a concurrent runner claim cannot race with stop pruning or repricing.
+    /// </summary>
+    public static async Task<bool> TryLockUnclaimedRunForReconcile(GoodSortDbContext db, Guid runId)
+    {
+        try
+        {
+            var rows = await db.Runs
+                .Where(r => r.Id == runId
+                         && r.RunnerId == null
+                         && (r.Status == "available" || r.Status == "below_threshold"))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(r => r.Status, "reconciling"));
+            return rows > 0;
+        }
+        catch (InvalidOperationException)
+        {
+            return await FallbackClaim(db, async () =>
+            {
+                var run = await db.Runs.FirstOrDefaultAsync(r =>
+                    r.Id == runId
+                    && r.RunnerId == null
+                    && (r.Status == "available" || r.Status == "below_threshold"));
+                if (run is null) return false;
+                run.Status = "reconciling";
+                return true;
+            });
+        }
+    }
+
+    /// <summary>
     /// Atomically assigns an unclaimed, non-expired marketplace run to one runner,
     /// preventing two concurrent taps from dispatching two runners to the same kerbs.
     /// </summary>

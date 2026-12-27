@@ -29,7 +29,7 @@ test("AccountPanel handles 401 session expiry across payout, cashout, and accoun
 test("Admin pages clear stale error banners and surface clear 401/403 status messages", () => {
   const pickups = readFileSync(path.join(ROOT, "app/admin/pickups/page.tsx"), "utf8");
   assert.match(pickups, /r\.status === 401 \|\| r\.status === 403/);
-  assert.match(pickups, /DAY_NAMES\[data\.tomorrowDayOfWeek\] \?\? "Unknown"/);
+  assert.match(pickups, /On-demand pickup requests &amp; active runs/);
   assert.doesNotMatch(pickups, /setTriggerResult\("Failed\."\)/);
 
   const waitlist = readFileSync(path.join(ROOT, "app/admin/waitlist/page.tsx"), "utf8");

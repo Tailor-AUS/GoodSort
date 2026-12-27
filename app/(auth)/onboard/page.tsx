@@ -704,9 +704,9 @@ export default function OnboardPage() {
           <label className="flex items-start gap-3 p-3.5 bg-white/92 border border-white/75 rounded-2xl mb-4 cursor-pointer text-slate-900">
             <input type="checkbox" checked={accessConsent} onChange={e => setAccessConsent(e.target.checked)} className="w-4 h-4 accent-green-600 mt-0.5" />
             <div className="flex-1">
-              <p className="text-[13px] font-semibold text-slate-900">Start scanning today. Tell me when to bag out. *</p>
+              <p className="text-[13px] font-semibold text-slate-900">Start scanning today. Opt in when you need pickup. *</p>
               <p className="text-[11px] text-slate-600">
-                I will scan and sort eligible containers at home. Contact me when suburb volume unlocks a pickup. When you collect, I authorise The Good Sort to take my bagged containers from the kerb. See our <a href="/terms" target="_blank" rel="noopener noreferrer" className="underline text-green-700">Terms</a> and <a href="/privacy" target="_blank" rel="noopener noreferrer" className="underline text-green-700">Privacy Policy</a>.
+                I will scan and sort eligible containers at home and request pickup whenever my bags are full — no weekly bin schedule. When I opt in, I authorise The Good Sort to collect my bagged containers from the kerb. See our <a href="/terms" target="_blank" rel="noopener noreferrer" className="underline text-green-700">Terms</a> and <a href="/privacy" target="_blank" rel="noopener noreferrer" className="underline text-green-700">Privacy Policy</a>.
               </p>
             </div>
           </label>

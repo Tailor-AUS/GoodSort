@@ -113,7 +113,7 @@ export function streetStatsForViewer(
   return { households: 0, containers: 0, needed: LIVE_VOLUME_THRESHOLD, live: false, dayName: null };
 }
 
-/** Residential waitlist is incomplete until suburb + recycling day are set. Units skip this — they do not unlock. */
+/** Residential household is incomplete until a canonical Brisbane suburb is set. Collection day is optional (pure on-demand opt-in). Units skip this — they do not unlock. */
 export function residentialNeedsStreet(hh: {
   type?: string | null;
   suburb?: string | null;
@@ -125,7 +125,7 @@ export function residentialNeedsStreet(hh: {
   // the literal string "BRISBANE" is non-empty yet canonicalises to null, so a
   // looser check leaves that member with no redirect and no prompt at all —
   // invisible and unwarned.
-  return canonicalSuburb(hh.suburb) === null || hh.councilCollectionDay == null;
+  return canonicalSuburb(hh.suburb) === null;
 }
 
 /** Closest to a run = fewest more containers needed across the suburb. Never city-wide totals. */

@@ -103,6 +103,7 @@ export default function SorterApp() {
         setHousehold({
           id: hh.id,
           binIsOut: !!hh.binIsOut,
+          adminStaged: !!pickup?.adminStaged,
           suburb: hh.suburb,
           councilCollectionDay: hh.councilCollectionDay,
           binStatus: hh.binStatus ?? "waitlisted",
@@ -222,6 +223,9 @@ export default function SorterApp() {
           household={household}
           nextPickup={nextPickup}
           pickupConfirmed={pickupConfirmed}
+          onBinOutChange={(nextOut) =>
+            setHousehold((prev) => (prev ? { ...prev, binIsOut: nextOut, adminStaged: nextOut ? prev.adminStaged : false } : prev))
+          }
           onScanPress={() => router.push("/scan")}
           onOpenAccount={() => setShowAccount(true)}
         />
@@ -263,13 +267,13 @@ export default function SorterApp() {
         nextPickup={nextPickup}
         onBinOut={async () => {
           if (!household) return;
-          const next = !household.binIsOut;
+          const next = !(household.binIsOut || !!household.adminStaged);
           const res = await fetch(apiUrl(`/api/households/${household.id}/bin-out`), {
             method: "POST",
             headers: authHeaders(),
             body: JSON.stringify({ out: next }),
           }).catch(() => null);
-          if (res?.ok) setHousehold({ ...household, binIsOut: next });
+          if (res?.ok) setHousehold({ ...household, binIsOut: next, adminStaged: next ? household.adminStaged : false });
         }}
         onScanPress={() => router.push("/scan")}
         onDataUpdate={() => { refreshData(); setSelectedBinId(null); }}
