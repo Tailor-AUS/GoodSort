@@ -4,8 +4,9 @@ The Good Sort iOS app (`org.thegoodsort.app`) wraps the static Next.js productio
 
 ## Prerequisites (macOS + Apple Developer Account)
 1. **Apple Developer Program** membership (99 USD/yr) under **Tailor Intelligence Pty Ltd** (D-U-N-S verified).
-2. **Xcode 16+** installed on a Mac (Capacitor 8 uses Swift Package Manager via `CapApp-SPM`, so CocoaPods is not required).
-3. **App Store Connect:** Create an App record with Bundle ID `org.thegoodsort.app`, name **The Good Sort**, primary language **English (Australia)**, category **Utilities / Lifestyle**.
+2. **Xcode 16+** installed on a Mac (Capacitor 9 uses Swift Package Manager via `CapApp-SPM`, so CocoaPods is not required).
+3. **Static Route & Universal Link Handling:** `GoodSortBridgeViewController` (`ios/App/App/CapacitorView.swift`) resolves Next.js extensionless static HTML routes (`/sort` → `sort.html`, `/brisbane/moorooka` → `brisbane/moorooka.html`), and `NativeIosBridge` handles `App.getLaunchUrl()` and `appUrlOpen` Universal Links via `@capacitor/app`.
+4. **App Store Connect:** Create an App record with Bundle ID `org.thegoodsort.app`, name **The Good Sort**, primary language **English (Australia)**, category **Utilities / Lifestyle**.
 
 ## One-Time Team ID Wire-Up (Universal Links)
 1. Find your 10-character Apple Developer **Team ID** at `developer.apple.com/account` → *Membership details*.

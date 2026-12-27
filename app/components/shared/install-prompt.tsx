@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { usePathname } from "next/navigation";
 import { X, Share, PlusSquare, MoreVertical, Download } from "lucide-react";
 import { hasValidToken } from "@/lib/config";
+import { isNativeCapacitorApp } from "@/lib/native-ios";
 import { Logo } from "./logo";
 
 type Platform = "ios" | "android" | "desktop" | null;
@@ -19,6 +20,7 @@ function detectPlatform(): Platform {
 function isStandalone(): boolean {
   if (typeof window === "undefined") return false;
   return (
+    isNativeCapacitorApp() ||
     window.matchMedia("(display-mode: standalone)").matches ||
     (window.navigator as unknown as { standalone?: boolean }).standalone === true
   );
@@ -45,8 +47,11 @@ export function InstallPrompt() {
       return;
     }
 
-    // Don't show if already installed as PWA
-    if (isStandalone()) return;
+    // Don't show if already installed as PWA or running inside the native Capacitor app
+    if (isStandalone()) {
+      setShow(false);
+      return;
+    }
 
     // Don't show if dismissed recently
     const dismissed = localStorage.getItem(DISMISS_KEY);
