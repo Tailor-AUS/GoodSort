@@ -2646,7 +2646,7 @@ legacyRoutes.MapPost("/api/routes/{routeId:guid}/stops/{stopId:guid}/skip",
     return Results.Ok(route);
 }).RequireAuthorization();
 
-legacyRoutes.MapPost("/api/routes/{id:guid}/settle", async (HttpContext ctx, Guid id, GoodSortDbContext db, IConfiguration cfg) =>
+legacyRoutes.MapPost("/api/routes/{id:guid}/settle", async (HttpContext ctx, Guid id, GoodSortDbContext db, IConfiguration cfg, PricingService pricing) =>
 {
     var preview = await db.Routes.AsNoTracking()
         .Where(r => r.Id == id)
@@ -2678,9 +2678,11 @@ legacyRoutes.MapPost("/api/routes/{id:guid}/settle", async (HttpContext ctx, Gui
         return (Results.NotFound(), new List<Guid>());
 
     var householdRateCents = CrpSettlement.ActiveHouseholdRateCents(cfg);
+    var activePricing = await pricing.GetActiveConfig();
+    var runnerRateCents = Math.Max(0, activePricing.BaseCents);
     var pickedUp = route.Stops.Where(s => s.Status == "picked_up").ToList();
     var totalCollected = pickedUp.Sum(s => s.ActualContainerCount ?? s.ContainerCount);
-    var driverPayout = totalCollected * 5; // 5c per container, no base
+    var driverPayout = totalCollected * runnerRateCents;
 
     route.DriverPayoutCents = driverPayout;
     route.Status = "settled"; route.SettledAt ??= DateTime.UtcNow;

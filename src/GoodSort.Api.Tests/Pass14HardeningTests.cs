@@ -180,8 +180,8 @@ public class Pass14HardeningTests : IClassFixture<OpaqueBoxHost>
             Assert.Equal(0, referrer.PendingCents);
             Assert.Equal(0, referrer.ClearedCents);
 
-            // Driver: 25 * 5c = 125c
-            Assert.Equal(125, driver.ClearedCents);
+            // Driver: 25 * 3c (active PricingConfig.BaseCents / CrpRunnerTargetCentsPerContainer) = 75c
+            Assert.Equal(containerCount * CrpSettlement.CrpRunnerTargetCentsPerContainer, driver.ClearedCents);
 
             Assert.Equal(0, hh.PendingContainers);
             Assert.Equal(0, hh.PendingValueCents);
