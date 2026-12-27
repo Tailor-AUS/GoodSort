@@ -10,7 +10,7 @@ The Good Sort iOS app (`org.thegoodsort.app`) wraps the static Next.js productio
 
 ## One-Time Team ID Wire-Up (Universal Links)
 1. Find your 10-character Apple Developer **Team ID** at `developer.apple.com/account` → *Membership details*.
-2. Replace `REPLACE_WITH_APPLE_TEAM_ID` in `public/.well-known/apple-app-site-association` with your Team ID and deploy `main` so `https://thegoodsort.org/.well-known/apple-app-site-association` serves your signed Team ID with `Content-Type: application/json`.
+2. Replace `REPLACE_WITH_APPLE_TEAM_ID` in `public/.well-known/apple-app-site-association.json` with your Team ID and deploy `main` so `https://thegoodsort.org/.well-known/apple-app-site-association` serves your signed Team ID with `Content-Type: application/json` (via the SWA rewrite rule).
 
 ## Build, Sync & Upload to TestFlight (10 Minutes on macOS)
 ```bash

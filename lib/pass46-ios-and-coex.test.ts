@@ -87,8 +87,8 @@ describe("Pass 46 — Apple iOS Capacitor scaffold, App Store privacy/entitlemen
     assert.equal(iconBuf[25], 2, "App Store icon PNG colorType must be 2 (RGB without alpha channel)");
   });
 
-  it("serves valid Universal Links AASA JSON under /.well-known/apple-app-site-association", () => {
-    const aasa = JSON.parse(read("public/.well-known/apple-app-site-association")) as {
+  it("serves valid Universal Links AASA JSON under /.well-known/apple-app-site-association via SWA rewrite to .json", () => {
+    const aasa = JSON.parse(read("public/.well-known/apple-app-site-association.json")) as {
       applinks: { details: Array<{ appIDs: string[]; components: Array<{ "/": string }> }> };
       webcredentials: { apps: string[] };
     };
@@ -97,10 +97,10 @@ describe("Pass 46 — Apple iOS Capacitor scaffold, App Store privacy/entitlemen
     assert.ok(aasa.webcredentials.apps[0].endsWith(".org.thegoodsort.app"));
 
     const swa = JSON.parse(read("public/staticwebapp.config.json")) as {
-      routes: Array<{ route: string; headers?: Record<string, string> }>;
+      routes: Array<{ route: string; rewrite?: string; headers?: Record<string, string> }>;
     };
     const aasaRoute = swa.routes.find((r) => r.route === "/.well-known/apple-app-site-association");
-    assert.equal(aasaRoute?.headers?.["Content-Type"], "application/json");
+    assert.equal(aasaRoute?.rewrite, "/.well-known/apple-app-site-association.json");
   });
 
   it("validates Universal Links strictly to thegoodsort.org and wires appUrlOpen + getLaunchUrl + InstallPrompt native suppression", () => {

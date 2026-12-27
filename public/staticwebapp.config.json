@@ -29,8 +29,8 @@
     },
     {
       "route": "/.well-known/apple-app-site-association",
+      "rewrite": "/.well-known/apple-app-site-association.json",
       "headers": {
-        "Content-Type": "application/json",
         "Cache-Control": "public, max-age=3600"
       }
     }
