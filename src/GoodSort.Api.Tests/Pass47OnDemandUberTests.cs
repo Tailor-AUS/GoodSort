@@ -345,6 +345,21 @@ public class Pass47OnDemandUberTests : IDisposable
             var activeMoorookaStops = await db.RunStops.AsNoTracking()
                 .CountAsync(s => s.BinId == moorookaBin.Id && RunLifecycle.HoldsBin.Contains(s.Run.Status));
             Assert.Equal(0, activeMoorookaStops);
+
+            // 9. Explicit admin pilot generation (forcePilotCollecting: true) stages a serviceable
+            //    household with BinIsOut == false, AND a subsequent ordinary pass preserves that pilot run
+            //    until the household explicitly cancels pickup.
+            await runGen.TriggerNowAsync(CancellationToken.None, forcePilotCollecting: true);
+            await runGen.TriggerNowAsync(CancellationToken.None, forcePilotCollecting: false);
+
+            var pilotStopsAfterOrdinaryPass = await db.RunStops.AsNoTracking()
+                .CountAsync(s => s.BinId == moorookaBin.Id && RunLifecycle.HoldsBin.Contains(s.Run.Status));
+            Assert.Equal(1, pilotStopsAfterOrdinaryPass);
         }
+
+        // Explicit cancellation still prunes the admin-staged pilot stop cleanly
+        var cancelPilot = await moorooka.Client.PostAsJsonAsync($"/api/households/{moorooka.HouseholdId}/bin-out", new { @out = false });
+        Assert.Equal(HttpStatusCode.OK, cancelPilot.StatusCode);
+        Assert.Equal(1, (await cancelPilot.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("removedFromUnclaimedRuns").GetInt32());
     }
 }

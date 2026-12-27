@@ -524,11 +524,22 @@ public class RunGenerationService : BackgroundService
             var sequence = 0;
             foreach (var bin in cluster)
             {
-                var stopAddress = bin.HouseholdId.HasValue
-                    && households.TryGetValue(bin.HouseholdId.Value, out var binHh)
-                    && !string.IsNullOrWhiteSpace(binHh.Address)
-                        ? binHh.Address
-                        : bin.Address;
+                Household? binHh = null;
+                if (bin.HouseholdId.HasValue)
+                    households.TryGetValue(bin.HouseholdId.Value, out binHh);
+
+                // Persist opt-in state when an explicit admin pilot pass stages a serviceable
+                // household, so subsequent ordinary passes preserve the pilot run unless the
+                // household explicitly cancels pickup.
+                if (forcePilotCollecting && binHh is not null && !binHh.BinIsOut)
+                {
+                    binHh.BinIsOut = true;
+                    binHh.BinIsOutAt ??= DateTime.UtcNow;
+                }
+
+                var stopAddress = binHh is not null && !string.IsNullOrWhiteSpace(binHh.Address)
+                    ? binHh.Address
+                    : bin.Address;
                 run.Stops.Add(new RunStop
                 {
                     BinId = bin.Id,
