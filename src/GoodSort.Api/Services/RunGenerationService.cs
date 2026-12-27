@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using GoodSort.Api.Data;
 using GoodSort.Api.Data.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -8,17 +7,17 @@ namespace GoodSort.Api.Services;
 /// <summary>
 /// Background service that runs every 30 minutes (or on-demand when households opt in / cancel) to:
 /// 1. Expire old unclaimed runs and reclaim stale claims
-/// 2. Prune cancelled household stops from unclaimed runs safely under atomic claim guards
+/// 2. Prune cancelled household stops (BinIsOut == false) from unclaimed runs safely under atomic claim guards
 /// 3. Absorb newly opted-in households into nearby open runs within 5 km
-/// 4. Cluster free ready households by 3 km proximity into runs &amp; post when payout >= minPayoutCents
+/// 4. Cluster free opted-in households by 3 km proximity into runs &amp; post when payout >= minPayoutCents
 /// 5. Re-price unclaimed runs every 30 minutes
 /// </summary>
 public class RunGenerationService : BackgroundService
 {
     private readonly IServiceProvider _services;
     private readonly ILogger<RunGenerationService> _logger;
+    private readonly SemaphoreSlim _localPassLock = new(1, 1);
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
-    private readonly ConcurrentDictionary<Guid, byte> _pendingCancelHouseholdIds = new();
     private int _rerunRequested;
     private DateTime _lastRepriceAt = DateTime.MinValue;
 
@@ -29,12 +28,6 @@ public class RunGenerationService : BackgroundService
     }
 
     private const string LeaseName = "run-generation";
-
-    /// <summary>Records an explicit household pickup cancellation so the next serialized pass prunes its unclaimed stops.</summary>
-    public void RequestCancelHousehold(Guid householdId)
-    {
-        _pendingCancelHouseholdIds.TryAdd(householdId, 0);
-    }
 
     private void SignalWake()
     {
@@ -75,83 +68,111 @@ public class RunGenerationService : BackgroundService
         bool forcePilotCollecting = false,
         bool waitIfBusy = false)
     {
-        using var scope = _services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<GoodSortDbContext>();
-        var pricing = scope.ServiceProvider.GetRequiredService<PricingService>();
-        var config = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+        // Serialize in-process callers before touching the distributed SingletonLease so
+        // concurrent requests on the same replica can never overlap or prematurely release
+        // an in-flight pass's lease.
+        var localAcquired = waitIfBusy
+            ? await _localPassLock.WaitAsync(TimeSpan.FromSeconds(5), ct)
+            : await _localPassLock.WaitAsync(TimeSpan.Zero, ct);
 
-        var acquired = await SingletonLease.TryAcquire(db, LeaseName, TimeSpan.FromMinutes(60), ct: ct);
-        if (!acquired && waitIfBusy)
-        {
-            // Another pass is currently running (same replica or peer replica). Flag a coalesced
-            // follow-up pass and retry briefly so opt-in / cancel changes are not stranded for 30 min.
-            Interlocked.Exchange(ref _rerunRequested, 1);
-            SignalWake();
-            for (var attempt = 0; attempt < 5 && !acquired && !ct.IsCancellationRequested; attempt++)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(150), ct);
-                acquired = await SingletonLease.TryAcquire(db, LeaseName, TimeSpan.FromMinutes(60), ct: ct);
-            }
-        }
-
-        if (!acquired)
+        if (!localAcquired)
         {
             Interlocked.Exchange(ref _rerunRequested, 1);
             SignalWake();
-            _logger.LogDebug("Another replica holds {Lease}; queued follow-up pass", LeaseName);
-            var existingAvailable = await db.Runs.CountAsync(r => r.Status == "available", ct);
+            using var busyScope = _services.CreateScope();
+            var busyDb = busyScope.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            var existingAvailable = await busyDb.Runs.CountAsync(r => r.Status == "available", ct);
             return (false, existingAvailable);
         }
 
         try
         {
-            var minPayoutCents = ResolveMinPayoutCents(config);
-            var iterations = 0;
-            do
+            using var scope = _services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            var pricing = scope.ServiceProvider.GetRequiredService<PricingService>();
+            var config = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+
+            // Unique holder per pass so even multiple instances in the same process cannot
+            // re-enter or release another pass's distributed lease.
+            var passHolder = Guid.NewGuid();
+            var acquired = await SingletonLease.TryAcquire(db, LeaseName, TimeSpan.FromMinutes(60), holder: passHolder, ct: ct);
+            if (!acquired && waitIfBusy)
             {
-                Interlocked.Exchange(ref _rerunRequested, 0);
-                iterations++;
-
-                await ExpireOldRuns(db, pricing, minPayoutCents);
-                await PruneCancelledStops(db, pricing, minPayoutCents);
-                await AbsorbFullBinHouseholds(db, pricing, minPayoutCents);
-                await GenerateRuns(db, pricing, minPayoutCents, forcePilotCollecting);
-
-                if ((DateTime.UtcNow - _lastRepriceAt).TotalMinutes >= 30)
+                // Another replica holds the distributed lease. Retry briefly so opt-in / cancel
+                // changes reconcile immediately instead of waiting for the 30-minute timer.
+                for (var attempt = 0; attempt < 5 && !acquired && !ct.IsCancellationRequested; attempt++)
                 {
-                    await pricing.RepriceAvailableRuns(minPayoutCents);
-                    _lastRepriceAt = DateTime.UtcNow;
+                    await Task.Delay(TimeSpan.FromMilliseconds(150), ct);
+                    acquired = await SingletonLease.TryAcquire(db, LeaseName, TimeSpan.FromMinutes(60), holder: passHolder, ct: ct);
                 }
             }
-            while (iterations < 3 && Interlocked.Exchange(ref _rerunRequested, 0) == 1);
 
-            var availableCount = await db.Runs.CountAsync(r => r.Status == "available", ct);
-            return (true, availableCount);
+            if (!acquired)
+            {
+                Interlocked.Exchange(ref _rerunRequested, 1);
+                SignalWake();
+                _logger.LogDebug("Another replica holds {Lease}; queued follow-up pass", LeaseName);
+                var existingAvailable = await db.Runs.CountAsync(r => r.Status == "available", ct);
+                return (false, existingAvailable);
+            }
+
+            try
+            {
+                var minPayoutCents = ResolveMinPayoutCents(config);
+                var iterations = 0;
+                do
+                {
+                    if (!forcePilotCollecting)
+                        Interlocked.Exchange(ref _rerunRequested, 0);
+                    iterations++;
+
+                    await ExpireOldRuns(db, pricing, minPayoutCents);
+                    if (!forcePilotCollecting)
+                    {
+                        await PruneCancelledStops(db, pricing, minPayoutCents);
+                    }
+                    await AbsorbFullBinHouseholds(db, pricing, minPayoutCents);
+                    await GenerateRuns(db, pricing, minPayoutCents, forcePilotCollecting);
+
+                    if ((DateTime.UtcNow - _lastRepriceAt).TotalMinutes >= 30)
+                    {
+                        await pricing.RepriceAvailableRuns(minPayoutCents);
+                        _lastRepriceAt = DateTime.UtcNow;
+                    }
+                }
+                while (!forcePilotCollecting && iterations < 3 && Interlocked.Exchange(ref _rerunRequested, 0) == 1);
+
+                if (Volatile.Read(ref _rerunRequested) == 1)
+                {
+                    SignalWake();
+                }
+
+                var availableCount = await db.Runs.CountAsync(r => r.Status == "available", ct);
+                return (true, availableCount);
+            }
+            finally
+            {
+                // Hand it back rather than making the next pass wait out
+                // the whole TTL. Use CancellationToken.None so a client disconnect
+                // or cancellation never strands the city-wide lease for 60 minutes.
+                await SingletonLease.Release(db, LeaseName, holder: passHolder, ct: CancellationToken.None);
+            }
         }
         finally
         {
-            // Hand it back rather than making the next pass wait out
-            // the whole TTL. Use CancellationToken.None so a client disconnect
-            // or cancellation never strands the city-wide lease for 60 minutes.
-            await SingletonLease.Release(db, LeaseName, ct: CancellationToken.None);
+            _localPassLock.Release();
         }
     }
 
     /// <summary>
     /// Removes stops belonging to households that cancelled pickup (BinIsOut == false)
-    /// from any UNCLAIMED run, using StatusClaim.TryLockUnclaimedRunForReconcile inside
-    /// an atomic transaction so a concurrent runner claim can never be overwritten.
+    /// from any UNCLAIMED run, using durable database state (BinIsOut) and
+    /// StatusClaim.TryLockUnclaimedRunForReconcile inside an atomic transaction so a
+    /// concurrent runner claim can never be overwritten and multi-replica passes stay consistent.
     /// Recomputes route distance, duration, weight, centroid, AreaName, and CalculateRate.
     /// </summary>
     private async Task PruneCancelledStops(GoodSortDbContext db, PricingService pricing, int minPayoutCents)
     {
-        var explicitCancelled = new HashSet<Guid>();
-        foreach (var key in _pendingCancelHouseholdIds.Keys.ToList())
-        {
-            if (_pendingCancelHouseholdIds.TryRemove(key, out _))
-                explicitCancelled.Add(key);
-        }
-
         // Load candidate unclaimed run IDs without tracking so ExecuteUpdateAsync stays clean.
         var candidateStops = await db.RunStops.AsNoTracking()
             .Where(s => RunLifecycle.Unclaimed.Contains(s.Run.Status) && s.Run.RunnerId == null)
@@ -168,16 +189,13 @@ public class RunGenerationService : BackgroundService
         var hhIds = binToHh.Values.Distinct().ToList();
         var hhStates = await db.Households.AsNoTracking()
             .Where(h => hhIds.Contains(h.Id))
-            .Select(h => new { h.Id, h.BinIsOut, h.BinStatus })
+            .Select(h => new { h.Id, h.BinIsOut })
             .ToDictionaryAsync(h => h.Id);
 
         var cancelledBinIds = new HashSet<Guid>();
         foreach (var (binId, hhId) in binToHh)
         {
-            if (!hhStates.TryGetValue(hhId, out var st)) continue;
-            if (st.BinIsOut) continue;
-            // Prune if the household is waitlisted/allocated (opt-in only) OR explicitly cancelled.
-            if (!BinStatuses.IsServiceable(st.BinStatus) || explicitCancelled.Contains(hhId))
+            if (hhStates.TryGetValue(hhId, out var st) && !st.BinIsOut)
                 cancelledBinIds.Add(binId);
         }
         if (cancelledBinIds.Count == 0) return;
@@ -382,28 +400,10 @@ public class RunGenerationService : BackgroundService
 
         // On-demand opt-in readiness (Uber model):
         // - Any residential household that explicitly opted in ("Request Pickup", BinIsOut == true)
-        //   with at least 1 scanned container and a canonical suburb joins a 3 km proximity cluster
-        //   immediately — no weekly council bin schedule or manual suburb-waitlist flip required.
-        // - Households that have NOT opted in (BinIsOut == false) only enter a run if serviceable
-        //   and their suburb pool reached WaitlistDensity.LiveThreshold (1,000 cans across >=3 homes)
-        //   or an admin triggered a pilot pass (forcePilotCollecting == true).
-        var allSuburbRows = await db.Households.AsNoTracking()
-            .Where(h => h.Type != "unit_complex" && h.Suburb != null)
-            .Select(h => new { h.Id, h.Suburb, h.Address, h.Street, h.PendingContainers })
-            .ToListAsync();
-        var dispatchableSuburbs = allSuburbRows
-            .Select(r => new
-            {
-                Suburb = BinDayService.CanonicalSuburb(r.Suburb),
-                HouseKey = WaitlistJoin.PhysicalHouseKey(r.Suburb, r.Address, r.Street) ?? r.Id.ToString("N"),
-                Containers = Math.Max(0, r.PendingContainers),
-            })
-            .Where(r => r.Suburb is not null)
-            .GroupBy(r => r.Suburb!)
-            .Where(g => WaitlistDensity.CanDispatch(g.Sum(x => x.Containers), g.Select(x => x.HouseKey).Distinct().Count()))
-            .Select(g => g.Key)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
+        //   joins a 3 km proximity cluster immediately (serviceable homes always; waitlisted/allocated
+        //   homes once they have at least 1 scanned container and a canonical suburb).
+        // - Households with BinIsOut == false are never auto-dispatched in the background; only an
+        //   explicit admin pilot pass (forcePilotCollecting == true) stages serviceable homes.
         var readyBins = candidates
             .Where(b =>
             {
@@ -417,10 +417,7 @@ public class RunGenerationService : BackgroundService
                     return Math.Max(b.PendingContainers, hh.PendingContainers) >= 1
                         && WaitlistDensity.CanAllocateSuburb(hh.Suburb);
                 }
-                if (!isServiceable) return false;
-                if (forcePilotCollecting) return b.PendingContainers >= 1 || hh.PendingContainers >= 1;
-                var canonSuburb = BinDayService.CanonicalSuburb(hh.Suburb);
-                return b.PendingContainers >= 1 && canonSuburb is not null && dispatchableSuburbs.Contains(canonSuburb);
+                return forcePilotCollecting && isServiceable && (b.PendingContainers >= 1 || hh.PendingContainers >= 1);
             })
             .OrderByDescending(b => HouseholdCredit.EstimatedContainers(b.PendingContainers))
             .ToList();

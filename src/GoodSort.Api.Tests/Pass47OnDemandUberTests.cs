@@ -312,5 +312,39 @@ public class Pass47OnDemandUberTests : IDisposable
             Assert.Equal("expired", run.Status);
             Assert.Empty(run.Stops);
         }
+
+        // 8. Serviceable (Collecting) household in a 1,000+ container suburb cancels opt-in ->
+        //    stop is pruned from the unclaimed run AND is NOT regenerated on the same or follow-up pass.
+        using (var promoteScope = _factory.Services.CreateScope())
+        {
+            var db = promoteScope.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            foreach (var hid in new[] { moorooka.HouseholdId, annerley.HouseholdId, tarragindi.HouseholdId })
+            {
+                var row = await db.Households.FirstAsync(h => h.Id == hid);
+                row.BinStatus = BinStatuses.Collecting;
+            }
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await moorooka.Client.PostAsJsonAsync($"/api/households/{moorooka.HouseholdId}/bin-out", new { @out = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await annerley.Client.PostAsJsonAsync($"/api/households/{annerley.HouseholdId}/bin-out", new { @out = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await tarragindi.Client.PostAsJsonAsync($"/api/households/{tarragindi.HouseholdId}/bin-out", new { @out = true })).StatusCode);
+
+        var cancelServiceable = await moorooka.Client.PostAsJsonAsync($"/api/households/{moorooka.HouseholdId}/bin-out", new { @out = false });
+        Assert.Equal(HttpStatusCode.OK, cancelServiceable.StatusCode);
+        var cancelServiceableJson = await cancelServiceable.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1, cancelServiceableJson.GetProperty("removedFromUnclaimedRuns").GetInt32());
+
+        using (var verifyServiceable = _factory.Services.CreateScope())
+        {
+            var db = verifyServiceable.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            var runGen = verifyServiceable.ServiceProvider.GetRequiredService<RunGenerationService>();
+            await runGen.TriggerNowAsync(CancellationToken.None);
+
+            var moorookaBin = await db.Bins.AsNoTracking().FirstAsync(b => b.HouseholdId == moorooka.HouseholdId);
+            var activeMoorookaStops = await db.RunStops.AsNoTracking()
+                .CountAsync(s => s.BinId == moorookaBin.Id && RunLifecycle.HoldsBin.Contains(s.Run.Status));
+            Assert.Equal(0, activeMoorookaStops);
+        }
     }
 }

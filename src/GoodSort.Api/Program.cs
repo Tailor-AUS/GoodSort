@@ -2116,9 +2116,8 @@ static async Task<IResult> SetHouseholdPickupOptInAsync(
 
         // Delegate unclaimed-stop removal to RunGenerationService under the serialized
         // city-wide lease + atomic StatusClaim.TryLockUnclaimedRunForReconcile guard
-        // so cancellations can never overwrite a Runner claim, race with another cancel,
-        // or miss a stop inserted by an in-flight generation pass.
-        runGen.RequestCancelHousehold(id);
+        // using durable DB state (BinIsOut == false), so cancellations work across
+        // replicas, never overwrite a Runner claim, and never regenerate on the same pass.
         try
         {
             await runGen.TriggerNowAsync(CancellationToken.None, waitIfBusy: true);
