@@ -136,3 +136,14 @@ test("Admin /admin/users guards Null-Island/NaN bin coordinates and /admin/bins 
   assert.match(binsSrc, /Admin sign-in required to view and manage bins\./);
   assert.match(binsSrc, /body\.error/);
 });
+
+test("Legacy runner payout constants stay aligned with 3c PricingConfig.BaseCents (no stale 5c hardcode)", async () => {
+  const store = await import("./store.ts");
+  assert.equal(store.RUNNER_PAYOUT_CENTS, 3);
+  assert.equal(store.DRIVER_PER_CONTAINER_CENTS, 3);
+  assert.equal(store.calcDriverPayout(1000), 3000);
+
+  const programSrc = readFileSync(join(ROOT, "src", "GoodSort.Api", "Program.cs"), "utf8");
+  assert.doesNotMatch(programSrc, /totalCollected\s*\*\s*5\b/);
+  assert.match(programSrc, /activePricing\.BaseCents/);
+});

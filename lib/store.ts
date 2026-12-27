@@ -178,9 +178,9 @@ export interface Depot {
 
 const CONTAINERS_PER_BAG = 150;
 export const SORTER_PAYOUT_CENTS = 8; // 8c sorting credit per container (household earns this)
-export const RUNNER_PAYOUT_CENTS = 5; // Runner credit per container (from operator margin)
+export const RUNNER_PAYOUT_CENTS = 3; // 3c base runner payout per container (dynamic 2c-4c in PricingService)
 export const DRIVER_BASE_PAYOUT_CENTS = 0; // No base — pure per-container
-export const DRIVER_PER_CONTAINER_CENTS = 5; // 5c per container delivered
+export const DRIVER_PER_CONTAINER_CENTS = RUNNER_PAYOUT_CENTS; // Aligned with PricingConfig.BaseCents (3c)
 const CO2_PER_CONTAINER_KG = 0.035;
 
 export { CONTAINERS_PER_BAG };
