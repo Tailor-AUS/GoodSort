@@ -2051,6 +2051,12 @@ app.MapGet("/api/households/{id:guid}/next-pickup", async (HttpContext ctx, Guid
             .Select(s => new { s.Run.Status, s.Run.CreatedAt })
             .FirstOrDefaultAsync();
 
+    var adminStaged = hhBinIds.Count > 0 && await db.RunStops.AsNoTracking()
+        .AnyAsync(s => hhBinIds.Contains(s.BinId)
+            && s.AdminStaged
+            && RunLifecycle.HoldsBin.Contains(s.Run.Status)
+            && (s.Run.RunnerId != null || s.Run.ExpiresAt > utcNow));
+
     var confirmed = activeRun is not null;
     var activeLocalDate = confirmed
         ? (utcNow + BrisbaneTime.Offset).Date.ToString("yyyy-MM-dd")
@@ -2061,6 +2067,7 @@ app.MapGet("/api/households/{id:guid}/next-pickup", async (HttpContext ctx, Guid
         confirmed,
         activeRunStatus = activeRun?.Status,
         binIsOut = h.BinIsOut,
+        adminStaged,
         councilDay = h.CouncilCollectionDay,
         runnerDay = h.CouncilCollectionDay.HasValue ? (h.CouncilCollectionDay.Value + 6) % 7 : (int?)null,
         councilArea = h.CouncilArea,
@@ -2068,7 +2075,7 @@ app.MapGet("/api/households/{id:guid}/next-pickup", async (HttpContext ctx, Guid
         binStatus = h.BinStatus,
         reason = confirmed
             ? "Active Good Sort run open for your area — leave your QR-tagged sorted bags on the kerb."
-            : h.BinIsOut
+            : h.BinIsOut || adminStaged
                 ? "Pickup requested — pooling with nearby opted-in homes for the next local Runner dispatch."
                 : "No weekly bin schedule — scan containers for 8¢ and tap Request Pickup whenever your bags are full.",
     });
@@ -2107,35 +2114,29 @@ static async Task<IResult> SetHouseholdPickupOptInAsync(
 
     if (!req.Out)
     {
-        var unclaimedRunIdsBefore = myBinIds.Count == 0
-            ? new List<Guid>()
+        var unclaimedBefore = myBinIds.Count == 0
+            ? 0
             : await db.Runs.AsNoTracking()
-                .Where(r => RunLifecycle.Unclaimed.Contains(r.Status)
-                         && r.RunnerId == null
-                         && r.Stops.Any(s => myBinIds.Contains(s.BinId)))
-                .Select(r => r.Id)
-                .ToListAsync(CancellationToken.None);
-        var unclaimedBefore = unclaimedRunIdsBefore.Count;
+                .CountAsync(r => RunLifecycle.Unclaimed.Contains(r.Status)
+                              && r.RunnerId == null
+                              && r.Stops.Any(s => myBinIds.Contains(s.BinId)), CancellationToken.None);
 
-        // If any unclaimed stop was admin-staged for this household, clear AdminStaged in SQL
-        // so explicit household cancellation durably opts out across replicas without touching
-        // Run.Status or RunnerId.
-        if (unclaimedRunIdsBefore.Count > 0)
+        // Clear AdminStaged across ALL stops for this household's bins (including runs currently
+        // claimed or reconciling), so if a claimed run is later released or reclaimed, or a
+        // reconciling pass finishes, PruneCancelledStops durably removes this cancelled stop
+        // without touching Run.Status or RunnerId.
+        if (myBinIds.Count > 0)
         {
             try
             {
                 await db.RunStops
-                    .Where(s => myBinIds.Contains(s.BinId)
-                             && s.AdminStaged
-                             && unclaimedRunIdsBefore.Contains(s.RunId))
+                    .Where(s => myBinIds.Contains(s.BinId) && s.AdminStaged)
                     .ExecuteUpdateAsync(s => s.SetProperty(x => x.AdminStaged, false), CancellationToken.None);
             }
             catch (InvalidOperationException)
             {
                 var stagedStops = await db.RunStops
-                    .Where(s => myBinIds.Contains(s.BinId)
-                             && s.AdminStaged
-                             && unclaimedRunIdsBefore.Contains(s.RunId))
+                    .Where(s => myBinIds.Contains(s.BinId) && s.AdminStaged)
                     .ToListAsync(CancellationToken.None);
                 if (stagedStops.Count > 0)
                 {

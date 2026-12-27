@@ -19,6 +19,7 @@ interface PickupRequestCardProps {
   householdId: string;
   suburb?: string | null;
   binIsOut: boolean;
+  adminStaged?: boolean;
   pendingContainers?: number;
   onChange: (nextOut: boolean) => void;
 }
@@ -32,18 +33,20 @@ export function PickupRequestCard({
   householdId,
   suburb,
   binIsOut,
+  adminStaged = false,
   pendingContainers = 0,
   onChange,
 }: PickupRequestCardProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<PickupClusterFeedback | null>(null);
+  const pickupRequested = binIsOut || adminStaged;
 
   async function toggleOptIn() {
     if (saving) return;
     setSaving(true);
     setError(null);
-    const next = !binIsOut;
+    const next = !pickupRequested;
     try {
       const res = await fetch(apiUrl(`/api/households/${householdId}/bin-out`), {
         method: "POST",
@@ -79,8 +82,10 @@ export function PickupRequestCard({
   }
 
   let subtitle: string;
-  if (binIsOut) {
-    if (feedback?.runReady) {
+  if (pickupRequested) {
+    if (adminStaged && !binIsOut) {
+      subtitle = "Scheduled on a pilot Runner run — leave QR-tagged sorted bags at your kerb, or tap to cancel.";
+    } else if (feedback?.runReady) {
       subtitle = `${feedback.nearbyOptedInHouseholds} nearby home${feedback.nearbyOptedInHouseholds === 1 ? "" : "s"} opted in (${feedback.nearbyOptedInContainers.toLocaleString()} cans within 3 km) — queued for a local Runner. Tap to cancel.`;
     } else if (feedback) {
       subtitle = `${feedback.nearbyOptedInHouseholds} home${feedback.nearbyOptedInHouseholds === 1 ? "" : "s"} opted in within 3 km (${feedback.nearbyOptedInContainers.toLocaleString()} / ${feedback.targetContainers.toLocaleString()} cans toward next Runner run). Tap to cancel.`;
@@ -98,16 +103,16 @@ export function PickupRequestCard({
       <button
         type="button"
         role="switch"
-        aria-checked={binIsOut}
+        aria-checked={pickupRequested}
         onClick={toggleOptIn}
         disabled={saving}
         className={`w-full rounded-[24px] p-4 flex items-center justify-between gap-3 transition-all text-left disabled:opacity-70 ${
-          binIsOut ? "liquid-glass-emerald" : "liquid-glass"
+          pickupRequested ? "liquid-glass-emerald" : "liquid-glass"
         }`}
       >
         <div className="flex items-start gap-3 min-w-0">
           <div className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 border ${
-            binIsOut
+            pickupRequested
               ? "bg-emerald-400/30 border-emerald-200/50 text-emerald-100"
               : "bg-white/15 border-white/25 text-white"
           }`}>
@@ -117,7 +122,7 @@ export function PickupRequestCard({
             <p className="text-[14px] font-display font-bold text-white leading-tight">
               {saving
                 ? "Updating pickup request…"
-                : binIsOut
+                : pickupRequested
                   ? "Pickup requested ✓"
                   : "Request pickup when ready"}
             </p>
@@ -129,12 +134,12 @@ export function PickupRequestCard({
         <div
           aria-hidden="true"
           className={`w-12 h-6 rounded-full relative transition-colors shrink-0 ${
-            binIsOut ? "bg-emerald-400" : "bg-white/30"
+            pickupRequested ? "bg-emerald-400" : "bg-white/30"
           }`}
         >
           <div
             className={`w-5 h-5 rounded-full bg-white absolute top-0.5 shadow transition-transform ${
-              binIsOut ? "translate-x-6" : "translate-x-0.5"
+              pickupRequested ? "translate-x-6" : "translate-x-0.5"
             }`}
           />
         </div>

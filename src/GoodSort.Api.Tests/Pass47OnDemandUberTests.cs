@@ -362,9 +362,52 @@ public class Pass47OnDemandUberTests : IDisposable
             Assert.True(pilotStopAfterOrdinaryPass!.AdminStaged);
         }
 
-        // Explicit cancellation clears AdminStaged and prunes the admin-staged pilot stop cleanly
-        var cancelPilot = await moorooka.Client.PostAsJsonAsync($"/api/households/{moorooka.HouseholdId}/bin-out", new { @out = false });
-        Assert.Equal(HttpStatusCode.OK, cancelPilot.StatusCode);
-        Assert.Equal(1, (await cancelPilot.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("removedFromUnclaimedRuns").GetInt32());
+        // next-pickup exposes adminStaged = true while binIsOut = false so the UI shows Cancel
+        var stagedPickup = await moorooka.Client.GetFromJsonAsync<JsonElement>($"/api/households/{moorooka.HouseholdId}/next-pickup");
+        Assert.True(stagedPickup.GetProperty("adminStaged").GetBoolean());
+        Assert.False(stagedPickup.GetProperty("binIsOut").GetBoolean());
+
+        // 10. Even if the admin-staged run is already claimed when the household cancels,
+        //     AdminStaged is cleared immediately so releasing the run prunes the cancelled stop
+        //     instead of offering a cancelled household to another Runner.
+        Guid pilotRunId;
+        using (var claimSim = _factory.Services.CreateScope())
+        {
+            var db = claimSim.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            var moorookaBin = await db.Bins.AsNoTracking().FirstAsync(b => b.HouseholdId == moorooka.HouseholdId);
+            var pilotRun = await db.Runs
+                .Include(r => r.Stops)
+                .FirstAsync(r => RunLifecycle.Unclaimed.Contains(r.Status) && r.Stops.Any(s => s.BinId == moorookaBin.Id));
+            pilotRunId = pilotRun.Id;
+            pilotRun.Status = "claimed";
+            pilotRun.RunnerId = Guid.NewGuid();
+            pilotRun.ClaimedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        // Household cancels while run is claimed -> AdminStaged cleared in SQL
+        var cancelWhileClaimed = await moorooka.Client.PostAsJsonAsync($"/api/households/{moorooka.HouseholdId}/bin-out", new { @out = false });
+        Assert.Equal(HttpStatusCode.OK, cancelWhileClaimed.StatusCode);
+
+        // Runner later releases the claimed run -> next pass prunes the cancelled stop cleanly
+        using (var releaseSim = _factory.Services.CreateScope())
+        {
+            var db = releaseSim.ServiceProvider.GetRequiredService<GoodSortDbContext>();
+            var pilotRun = await db.Runs.FirstAsync(r => r.Id == pilotRunId);
+            pilotRun.Status = "below_threshold";
+            pilotRun.RunnerId = null;
+            pilotRun.ClaimedAt = null;
+            await db.SaveChangesAsync();
+
+            var runGen = releaseSim.ServiceProvider.GetRequiredService<RunGenerationService>();
+            await runGen.TriggerNowAsync(CancellationToken.None, forcePilotCollecting: false);
+
+            var updatedPilotRun = await db.Runs.Include(r => r.Stops).AsNoTracking().FirstAsync(r => r.Id == pilotRunId);
+            Assert.Equal("expired", updatedPilotRun.Status);
+            Assert.Empty(updatedPilotRun.Stops);
+        }
+
+        var afterCancelPickup = await moorooka.Client.GetFromJsonAsync<JsonElement>($"/api/households/{moorooka.HouseholdId}/next-pickup");
+        Assert.False(afterCancelPickup.GetProperty("adminStaged").GetBoolean());
     }
 }

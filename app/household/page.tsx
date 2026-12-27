@@ -37,6 +37,7 @@ export default function HouseholdPage() {
   const [members, setMembers] = useState<Member[]>([]);
   const [nextPickup, setNextPickup] = useState<string | null>(null);
   const [pickupConfirmed, setPickupConfirmed] = useState(false);
+  const [adminStaged, setAdminStaged] = useState(false);
   const [growth, setGrowth] = useState<{ households: number; containers: number; needed: number; live: boolean; dayName?: string | null } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [signedIn, setSignedIn] = useState(false);
@@ -80,6 +81,7 @@ export default function HouseholdPage() {
         setHh(house);
         if (pickup?.nextPickup) setNextPickup(pickup.nextPickup);
         setPickupConfirmed(!!pickup?.confirmed);
+        setAdminStaged(!!pickup?.adminStaged);
         if (g?.suburbs) {
           const match = g.suburbs.find((s: GrowthSuburb) => sameSuburb(s.suburb, house.suburb));
           setGrowth(streetStatsForViewer(match, house.councilCollectionDay, householdCountsTowardUnlock(house)));
@@ -167,8 +169,12 @@ export default function HouseholdPage() {
                 householdId={hh.id}
                 suburb={hh.suburb}
                 binIsOut={hh.binIsOut}
+                adminStaged={adminStaged}
                 pendingContainers={hh.pendingContainers}
-                onChange={(v) => setHh({ ...hh, binIsOut: v })}
+                onChange={(v) => {
+                  setHh({ ...hh, binIsOut: v });
+                  if (!v) setAdminStaged(false);
+                }}
               />
             )}
 

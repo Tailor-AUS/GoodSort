@@ -74,7 +74,7 @@ test("Household PickupRequestCard exposes switch role and aria-checked, and /fly
   assert.match(hhSrc, /<PickupRequestCard/);
   const cardSrc = readFileSync(join(ROOT, "app", "components", "shared", "pickup-request-card.tsx"), "utf8");
   assert.match(cardSrc, /role="switch"/);
-  assert.match(cardSrc, /aria-checked=\{binIsOut\}/);
+  assert.match(cardSrc, /aria-checked=\{pickupRequested\}/);
 
   const flyerSrc = readFileSync(join(ROOT, "app", "flyer", "page.tsx"), "utf8");
   assert.match(flyerSrc, /Earn 8¢ \/ Can/);

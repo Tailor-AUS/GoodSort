@@ -351,6 +351,7 @@ export function WaitlistHome({
                 householdId={household.id}
                 suburb={household.suburb}
                 binIsOut={household.binIsOut}
+                adminStaged={household.adminStaged}
                 pendingContainers={summary.totalContainers}
                 onChange={(nextOut) => onBinOutChange?.(nextOut)}
               />

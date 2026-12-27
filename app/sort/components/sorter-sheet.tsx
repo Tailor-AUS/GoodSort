@@ -13,6 +13,7 @@ import Link from "next/link";
 export type HouseholdStatus = {
   id: string;
   binIsOut: boolean;
+  adminStaged?: boolean;
   suburb?: string | null;
   councilCollectionDay?: number | null;
   binStatus?: string | null;
@@ -139,11 +140,11 @@ export function SorterSheet({
               {household && isCollecting(household.binStatus) && (
                 <button type="button" onClick={onBinOut}
                   className={`w-full font-extrabold py-4 rounded-2xl text-[15px] mb-3 min-h-[48px] border-2 ${
-                    household.binIsOut
+                    household.binIsOut || household.adminStaged
                       ? "bg-green-50 border-green-500 text-green-800"
                       : "bg-gradient-to-b from-green-500 to-green-600 text-white border-transparent"
                   }`}>
-                  {household.binIsOut ? "Pickup requested ✓ — tap to cancel" : "Request pickup when ready"}
+                  {household.binIsOut || household.adminStaged ? "Pickup requested ✓ — tap to cancel" : "Request pickup when ready"}
                 </button>
               )}
 
