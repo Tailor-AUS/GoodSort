@@ -26,7 +26,7 @@ resource actionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
   }
 }
 
-resource apiDownAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+resource apiDownAlert 'Microsoft.Insights/metricAlerts@2026-01-01' = {
   name: 'gs-api-down'
   location: 'global'
   properties: {
@@ -59,7 +59,7 @@ resource apiDownAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   }
 }
 
-resource apiRestartsAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+resource apiRestartsAlert 'Microsoft.Insights/metricAlerts@2026-01-01' = {
   name: 'gs-api-restarts'
   location: 'global'
   properties: {

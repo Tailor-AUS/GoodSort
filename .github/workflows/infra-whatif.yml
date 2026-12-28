@@ -2,6 +2,8 @@ name: Infra What-If (Read-Only)
 
 # Manual read-only preview for infra/main.bicep.
 # Never runs on push/PR and never executes `az deployment group create`.
+# SQL provisioning stays disabled here because goodsort-prod-sql already lives
+# in australiaeast and workflow_dispatch must never accept plaintext DB passwords.
 on:
   workflow_dispatch:
     inputs:
@@ -27,11 +29,11 @@ on:
           - staging
           - dev
         default: 'prod'
-      deploy_sql:
-        description: 'Include Azure SQL module (false when reusing goodsort-prod-sql)'
+      container_image:
+        description: 'Container image reference for preview (pass active api:<sha> for existing envs)'
         required: false
-        type: boolean
-        default: false
+        type: string
+        default: 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
       deploy_openai:
         description: 'Include Azure OpenAI module (false when reusing oai-goodsort-prod)'
         required: false
@@ -81,7 +83,7 @@ jobs:
           TARGET_RG: ${{ inputs.resource_group }}
           TARGET_LOCATION: ${{ inputs.location }}
           TARGET_ENV: ${{ inputs.environment }}
-          DEPLOY_SQL: ${{ inputs.deploy_sql }}
+          CONTAINER_IMAGE: ${{ inputs.container_image }}
           DEPLOY_OPENAI: ${{ inputs.deploy_openai }}
           DEPLOY_ACS: ${{ inputs.deploy_acs }}
           DEPLOY_SWA: ${{ inputs.deploy_swa }}
@@ -100,7 +102,8 @@ jobs:
               --parameters \
                 environmentName="$TARGET_ENV" \
                 location="$TARGET_LOCATION" \
-                deploySql="$DEPLOY_SQL" \
+                containerImage="$CONTAINER_IMAGE" \
+                deploySql=false \
                 deployOpenAi="$DEPLOY_OPENAI" \
                 deployAcs="$DEPLOY_ACS" \
                 deploySwa="$DEPLOY_SWA" \

@@ -26,7 +26,7 @@ param capacity int = 5
 @description('Maximum database size in bytes.')
 param maxSizeBytes int = 2147483648
 
-resource sqlServer 'Microsoft.Sql/servers@2023-08-01' = {
+resource sqlServer 'Microsoft.Sql/servers@2025-02-01-preview' = {
   name: serverName
   location: location
   properties: {
@@ -38,7 +38,7 @@ resource sqlServer 'Microsoft.Sql/servers@2023-08-01' = {
   }
 }
 
-resource allowAzureServices 'Microsoft.Sql/servers/firewallRules@2023-08-01' = {
+resource allowAzureServices 'Microsoft.Sql/servers/firewallRules@2025-02-01-preview' = {
   parent: sqlServer
   name: 'AllowAllWindowsAzureIps'
   properties: {
@@ -47,7 +47,7 @@ resource allowAzureServices 'Microsoft.Sql/servers/firewallRules@2023-08-01' = {
   }
 }
 
-resource database 'Microsoft.Sql/servers/databases@2023-08-01' = {
+resource database 'Microsoft.Sql/servers/databases@2025-02-01-preview' = {
   parent: sqlServer
   name: databaseName
   location: location

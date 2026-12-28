@@ -28,8 +28,8 @@ param environmentName string = 'prod'
 @maxLength(16)
 param namePrefix string = 'goodsort'
 
-@description('Initial container image tag for bootstrapping the Container App and migration job before deploy-api.yml pushes api:<sha>.')
-param containerImage string = 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
+@description('Container image reference for the API and migration job. Required so redeployments never revert a live api:<sha> image back to a placeholder.')
+param containerImage string
 
 @description('Minimum number of running API replicas.')
 @minValue(0)
@@ -121,7 +121,8 @@ param recoveryEmailEnabled string = 'false'
 
 var suffix = uniqueString(resourceGroup().id, namePrefix, environmentName)
 var acrName = take('acr${namePrefix}${environmentName}${suffix}', 50)
-var keyVaultName = take('kv-${namePrefix}-${environmentName}-${suffix}', 24)
+var rawKeyVaultName = take('kv-${namePrefix}-${environmentName}-${suffix}', 24)
+var keyVaultName = endsWith(rawKeyVaultName, '-') ? '${take(rawKeyVaultName, 23)}0' : rawKeyVaultName
 var openAiAccountName = take('oai-${namePrefix}-${environmentName}-${suffix}', 64)
 var sqlServerName = take('sql-${namePrefix}-${environmentName}-${suffix}', 63)
 var acsName = take('acs-${namePrefix}-${environmentName}-${suffix}', 63)

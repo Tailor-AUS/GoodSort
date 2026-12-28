@@ -28,7 +28,7 @@ Strict linter rules live in `infra/bicepconfig.json`.
 1. **Preview (read-only):** Run the manual GitHub workflow `.github/workflows/infra-whatif.yml` (never runs `az deployment group create`).
 2. **Create resource group:** Create `rg-goodsort-au-prod` in `australiaeast`.
 3. **Bootstrap compute + Key Vault + ACR (Owner / User Access Admin):**
-   Deploy `infra/main.bicep` with `deployRoleAssignments=true`, `useKeyVaultSecrets=false`, and `deploySql=false`, `deployOpenAi=false`, `deployAcs=false`, `deploySwa=false` so live services remain untouched.
+   Deploy `infra/main.bicep` with `containerImage` set explicitly (bootstrap placeholder only on the very first empty deploy; pass the active `api:<sha>` on every redeploy so the live image is never reverted), `deployRoleAssignments=true`, `useKeyVaultSecrets=false`, and `deploySql=false`, `deployOpenAi=false`, `deployAcs=false`, `deploySwa=false` so live services remain untouched.
 4. **Seed Key Vault secrets:**
    Populate `jwt-secret`, `goodsortdb-connection-string` (pointing at existing `australiaeast` `goodsort-prod-sql`), `acs-connection-string` (pointing at `goodsort-comm`), and `azure-openai-key` (from `oai-goodsort-prod`). Add `pact-vision-api-key` if `pactVisionUrl` is set.
 5. **Wire Key Vault references:**

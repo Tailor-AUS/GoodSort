@@ -83,6 +83,7 @@ public class Pass50CiCdAndBicepTests
         Assert.Contains("cache: true", ci, StringComparison.Ordinal);
         Assert.Contains(".next/cache", ci, StringComparison.Ordinal);
         Assert.Contains("scripts/verify-sql-concurrency-trx.py", ci, StringComparison.Ordinal);
+        Assert.Contains("previous_filename", ci, StringComparison.Ordinal);
         Assert.Contains("validate-bicep:", ci, StringComparison.Ordinal);
         Assert.Contains("az bicep build --file infra/main.bicep", ci, StringComparison.Ordinal);
 
@@ -151,6 +152,9 @@ public class Pass50CiCdAndBicepTests
 
         Assert.Contains("param location string = 'australiaeast'", main, StringComparison.Ordinal);
         Assert.DoesNotContain("param location string = 'eastasia'", main, StringComparison.Ordinal);
+        Assert.Contains("param containerImage string\n", main, StringComparison.Ordinal);
+        Assert.DoesNotContain("containerapps-helloworld", main, StringComparison.Ordinal);
+        Assert.Contains("endsWith(rawKeyVaultName, '-')", main, StringComparison.Ordinal);
         Assert.Contains("adminUserEnabled: false", acr, StringComparison.Ordinal);
         Assert.Contains("enableRbacAuthorization: true", kv, StringComparison.Ordinal);
         Assert.Contains("enablePurgeProtection: true", kv, StringComparison.Ordinal);

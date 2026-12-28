@@ -88,7 +88,14 @@ jobs:
           files: list[str] = []
           if event == "pull_request" and pr_number:
               proc = subprocess.run(
-                  ["gh", "api", "--paginate", f"repos/{repo}/pulls/{pr_number}/files", "--jq", ".[].filename"],
+                  [
+                      "gh",
+                      "api",
+                      "--paginate",
+                      f"repos/{repo}/pulls/{pr_number}/files",
+                      "--jq",
+                      ".[] | .filename, (.previous_filename // empty)",
+                  ],
                   capture_output=True,
                   text=True,
               )
@@ -117,7 +124,11 @@ jobs:
               if len(raw_files) >= 300:
                   fail_open("Compare API returned 300+ files (possibly truncated)")
                   sys.exit(0)
-              files = [f.get("filename", "") for f in raw_files if f.get("filename")]
+              for f in raw_files:
+                  if f.get("filename"):
+                      files.append(f["filename"])
+                  if f.get("previous_filename"):
+                      files.append(f["previous_filename"])
           else:
               fail_open(f"Unhandled event '{event}'")
               sys.exit(0)
