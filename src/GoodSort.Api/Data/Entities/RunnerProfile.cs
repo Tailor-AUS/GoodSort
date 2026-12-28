@@ -41,6 +41,12 @@ public class RunnerProfile
     public DateTime? ApprovedAt { get; set; }
     public DateTime? SuspendedAt { get; set; }
 
+    /// <summary>
+    /// Dedicated cooldown timestamp for new-run Runner job alerts so Role = "both"
+    /// users never collide with household reminder/nudge cooldowns (Profile.LastNudgedAt).
+    /// </summary>
+    public DateTime? LastRunAlertedAt { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public ICollection<Run> Runs { get; set; } = [];

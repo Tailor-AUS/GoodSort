@@ -29,10 +29,10 @@ test("canonicalSuburb rejects municipality-wide Brisbane labels while keeping Br
   assert.equal(canonicalSuburb("Moorooka"), "MOOROOKA");
 });
 
-test("RunMarketplace empty state states 1,000 scanned containers across 3+ homes (not legacy 50+ bins)", () => {
+test("RunMarketplace empty state describes on-demand 3 km opted-in runs and $20 minimum payout (not legacy 50+ bins)", () => {
   const src = code(join("app", "(runner)", "runner", "components", "run-marketplace.tsx"));
   assert.doesNotMatch(src, /50\+\s*containers/i);
-  assert.match(src, /1,000 scanned containers across 3\+ homes/);
+  assert.match(src, /nearby opted-in homes within 3 km cross the \$20 minimum payout/);
 });
 
 test("RunnerSignupPage binds accessible htmlFor/id labels and matches backend 100-bag / 200km limits", () => {

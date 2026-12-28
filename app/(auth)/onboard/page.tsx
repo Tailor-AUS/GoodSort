@@ -20,7 +20,7 @@ type PendingPlaceSubmit = {
   lat: number;
   lng: number;
   suburb: string | null;
-  day: number;
+  day: number | null;
   area: string | null;
 };
 
@@ -166,7 +166,7 @@ export default function OnboardPage() {
     }).catch(() => {});
   }
 
-  async function lookupBinDayOnce(la: number, ln: number, addr: string): Promise<{ day: number; area: string | null }> {
+  async function lookupBinDayOnce(la: number, ln: number, addr: string): Promise<{ day: number | null; area: string | null }> {
     if (collectionDay != null) return { day: collectionDay, area: councilArea };
     try {
       const r = await fetch(apiUrl("/api/households/lookup-bin-day"), {
@@ -185,17 +185,17 @@ export default function OnboardPage() {
         }
       }
     } catch {
-      /* fall through to default day */
+      /* optional metadata — do not fabricate a bin day */
     }
-    return { day: 0, area: councilArea };
+    return { day: null, area: councilArea };
   }
 
-  async function handleResidentialSubmit(override?: { address?: string; lat?: number; lng?: number; suburb?: string | null; day?: number; area?: string | null; tokenOverride?: string }) {
+  async function handleResidentialSubmit(override?: { address?: string; lat?: number; lng?: number; suburb?: string | null; day?: number | null; area?: string | null; tokenOverride?: string }) {
     const addr = override?.address ?? address;
     const la = override?.lat ?? lat;
     const ln = override?.lng ?? lng;
     const suburb = canonicalSuburb(override?.suburb) ?? canonicalSuburb(pickedSuburb) ?? canonicalSuburb(suburbHint);
-    const effectiveDay = override?.day ?? collectionDay ?? 0;
+    const effectiveDay = override?.day !== undefined ? override.day : collectionDay;
     const effectiveArea = override?.area !== undefined ? override.area : councilArea;
     const requestHeaders = override?.tokenOverride
       ? { "Content-Type": "application/json", Authorization: `Bearer ${override.tokenOverride}` }
@@ -343,7 +343,7 @@ export default function OnboardPage() {
     if (!tokenOverride && !hasValidToken()) {
       const suburb = canonicalSuburb(pickedSuburb) ?? canonicalSuburb(suburbHint);
       writePlaceHint({ address, lat: la, lng: ln, suburb, councilArea });
-      setPendingSubmit({ address, lat: la, lng: ln, suburb, day: collectionDay ?? 0, area: councilArea });
+      setPendingSubmit({ address, lat: la, lng: ln, suburb, day: collectionDay, area: councilArea });
       setError("");
       setStep("auth");
       return;

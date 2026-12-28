@@ -4600,6 +4600,8 @@ app.MapPost("/api/admin/marketplace/runs/{id:guid}/publish", async (Guid id, Goo
     if (run is null) return Results.NotFound();
     if (run.Status != "below_threshold" && run.Status != "available")
         return Results.BadRequest(new { error = $"Cannot publish run in status '{run.Status}'." });
+    if (run.Status == "below_threshold")
+        run.RunnerAlertedAt = null;
     run.Status = "available";
     if (run.ExpiresAt <= DateTime.UtcNow)
         run.ExpiresAt = DateTime.UtcNow.AddHours(18);
@@ -4935,6 +4937,7 @@ app.MapDelete("/api/profiles/{id:guid}", async (HttpContext ctx, Guid id, GoodSo
                     r.EstimatedPayoutCents = repriced.EstimatedPayoutCents;
                     r.PricingTier = repriced.PricingTier;
                     r.LastPricedAt = DateTime.UtcNow;
+                    r.RunnerAlertedAt = null;
                     r.Status = repriced.EstimatedPayoutCents >= minPayoutCents
                         ? "available"
                         : "below_threshold";
@@ -7096,6 +7099,7 @@ static async Task<ForceReleaseOutcome> ForceReleaseRunAsync(
         run.EstimatedPayoutCents = repriced.EstimatedPayoutCents;
         run.PricingTier = repriced.PricingTier;
         run.LastPricedAt = DateTime.UtcNow;
+        run.RunnerAlertedAt = null;
         run.Status = publishImmediately || repriced.EstimatedPayoutCents >= minPayoutCents
             ? "available"
             : "below_threshold";

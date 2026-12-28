@@ -406,7 +406,7 @@ export function PostScanSetup({
       .catch(() => {});
   }
 
-  async function lookupBinDayOnce(la: number, ln: number, addr: string): Promise<{ day: number; area: string }> {
+  async function lookupBinDayOnce(la: number, ln: number, addr: string): Promise<{ day: number | null; area: string }> {
     if (collectionDay != null) return { day: collectionDay, area: councilArea };
     try {
       const r = await fetch(apiUrl("/api/households/lookup-bin-day"), {
@@ -426,7 +426,7 @@ export function PostScanSetup({
     } catch {
       /* fall through */
     }
-    return { day: 0, area: councilArea };
+    return { day: null, area: councilArea };
   }
 
   async function handleSave() {
@@ -752,7 +752,7 @@ export function PostScanSetup({
                       className="w-4 h-4 accent-green-600 mt-0.5 flex-shrink-0"
                     />
                     <span className="text-[11px] text-slate-500 leading-relaxed">
-                      Tell me when my suburb hits 1,000 containers and collect my bagged cans from the kerb (
+                      Collect my sorted bags from the kerb when I tap Request Pickup — no weekly bin schedule (
                       <a href="/terms" target="_blank" className="underline text-green-700">Terms</a>
                       {" & "}
                       <a href="/privacy" target="_blank" className="underline text-green-700">Privacy</a>

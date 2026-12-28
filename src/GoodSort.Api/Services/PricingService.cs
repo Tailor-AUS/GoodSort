@@ -153,10 +153,12 @@ public class PricingService
                 if (run.Status == "below_threshold" && run.EstimatedPayoutCents >= minPayoutCents)
                 {
                     run.Status = "available";
+                    run.RunnerAlertedAt = null;
                 }
                 else if (allowDecrease && run.Status == "available" && run.EstimatedPayoutCents < minPayoutCents)
                 {
                     run.Status = "below_threshold";
+                    run.RunnerAlertedAt = null;
                 }
                 updated++;
             }

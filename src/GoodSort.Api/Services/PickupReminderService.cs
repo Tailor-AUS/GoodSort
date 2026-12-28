@@ -46,6 +46,34 @@ public class PickupReminderService
         return (hhSent, runSent);
     }
 
+    /// <summary>
+    /// Loads residential households currently on an active claimed or in-progress run
+    /// (serviceable homes plus opted-in on-demand households with BinIsOut == true).
+    /// </summary>
+    public static async Task<List<Household>> LoadCandidateHouseholdsAsync(GoodSortDbContext db)
+    {
+        var activeBinIds = await db.RunStops
+            .Where(s => s.Run.Status == "claimed" || s.Run.Status == "in_progress")
+            .Select(s => s.BinId)
+            .Distinct()
+            .ToListAsync();
+        if (activeBinIds.Count == 0) return [];
+
+        var activeHouseholdIds = (await db.Bins
+            .Where(b => b.HouseholdId != null && activeBinIds.Contains(b.Id))
+            .Select(b => b.HouseholdId!.Value)
+            .Distinct()
+            .ToListAsync()).ToHashSet();
+        if (activeHouseholdIds.Count == 0) return [];
+
+        return await db.Households
+            .Where(h => h.Type != "unit_complex"
+                && activeHouseholdIds.Contains(h.Id)
+                && (BinStatuses.Serviceable.Contains(h.BinStatus) || h.BinIsOut))
+            .Include(h => h.Members)
+            .ToListAsync();
+    }
+
     private async Task<int> NotifyHouseholds(int tomorrowDow, DateTime tomorrowLocal, bool forceResend)
     {
         _ = tomorrowDow; // Suburb volume & claimed GoodSort runs schedule pickups — never council wheelie-bin night.
@@ -53,26 +81,7 @@ public class PickupReminderService
         var todayStartUtc = DateTime.SpecifyKind(todayLocal, DateTimeKind.Utc) - Brisbane;
 
         // Notify ONLY households whose bin is on an active claimed or in-progress GoodSort run.
-        var activeBinIds = await _db.RunStops
-            .Where(s => s.Run.Status == "claimed" || s.Run.Status == "in_progress")
-            .Select(s => s.BinId)
-            .Distinct()
-            .ToListAsync();
-        if (activeBinIds.Count == 0) return 0;
-
-        var activeHouseholdIds = (await _db.Bins
-            .Where(b => b.HouseholdId != null && activeBinIds.Contains(b.Id))
-            .Select(b => b.HouseholdId!.Value)
-            .Distinct()
-            .ToListAsync()).ToHashSet();
-        if (activeHouseholdIds.Count == 0) return 0;
-
-        var candidates = await _db.Households
-            .Where(h => h.Type != "unit_complex"
-                && activeHouseholdIds.Contains(h.Id)
-                && BinStatuses.Serviceable.Contains(h.BinStatus))
-            .Include(h => h.Members)
-            .ToListAsync();
+        var candidates = await LoadCandidateHouseholdsAsync(_db);
         if (candidates.Count == 0) return 0;
 
         var client = MakeEmailClient();
