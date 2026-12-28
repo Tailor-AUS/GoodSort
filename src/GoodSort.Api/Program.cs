@@ -377,6 +377,14 @@ var app = builder.Build();
 var maxContainersPerStop = int.TryParse(builder.Configuration["RUNNER_STOP_MAX_CONTAINERS"], out var mc) ? mc : 2000;
 
 app.UseForwardedHeaders();
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
+    ctx.Response.Headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
+    if (ctx.Request.IsHttps)
+        ctx.Response.Headers.TryAdd("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    await next();
+});
 app.UseCors();
 app.UseAuthentication();
 // After authentication, deliberately. The "scans" policy partitions by member

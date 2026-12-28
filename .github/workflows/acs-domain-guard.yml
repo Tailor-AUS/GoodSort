@@ -46,7 +46,7 @@ jobs:
           # Linkage is necessary, not sufficient - the only proof that matters
           # is the API accepting a send. 400 here means still broken.
           CODE=$(curl -sS -m 25 -o /dev/null -w "%{http_code}" -X POST \
-            https://api.livelyfield-64227152.eastasia.azurecontainerapps.io/api/auth/send-otp \
+            https://api.thegoodsort.org/api/auth/send-otp \
             -H 'content-type: application/json' \
             -d '{"email":"acs-guard@thegoodsort.org"}')
           echo "send-otp returned $CODE"
