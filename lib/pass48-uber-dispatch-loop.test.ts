@@ -23,6 +23,8 @@ describe("Pass 48 — two-sided Uber dispatch loop & stale copy cleanup", () => 
 
     assert.match(runnerPage, /claim on-demand 3 km pickup runs/);
     assert.doesNotMatch(runnerPage, /1,000-container suburb runs/i);
+    assert.match(runnerPage, /getAvailableRuns\(userLat,\s*userLng,\s*runnerProfile\.serviceRadiusKm\)/);
+    assert.match(runnerPage, /!hasRealLocation\)\s*return;/);
   });
 
   it("stops fabricating Sunday (day: 0) on bin-day lookup fallback and updates post-scan consent copy", () => {

@@ -996,6 +996,9 @@ namespace GoodSort.Api.Migrations
                     b.Property<Guid?>("RecyclerId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("RunnerAlertedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<Guid?>("RunnerId")
                         .HasColumnType("uniqueidentifier");
 
@@ -1222,6 +1225,9 @@ namespace GoodSort.Api.Migrations
                         .HasColumnType("float");
 
                     b.Property<DateTime?>("LastLocationAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastRunAlertedAt")
                         .HasColumnType("datetime2");
 
                     b.Property<DateTime?>("LastRunCompletedAt")

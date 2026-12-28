@@ -71,6 +71,14 @@ public class Run
     /// started produced one email per day until someone noticed.
     /// </summary>
     public DateTime? LastBriefedAt { get; set; }
+
+    /// <summary>
+    /// When eligible approved Runners were alerted about this newly available run.
+    /// Kept separate from LastBriefedAt (which belongs to PickupReminderService for
+    /// claimed runs) so alerts survive restarts, exceptions, and repricing promotions.
+    /// </summary>
+    public DateTime? RunnerAlertedAt { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public ICollection<RunStop> Stops { get; set; } = [];

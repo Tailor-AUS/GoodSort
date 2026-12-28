@@ -309,6 +309,9 @@ public class NotificationService
     }
 
     public static readonly TimeSpan RunnerAlertCooldown = TimeSpan.FromHours(4);
+    public static readonly TimeSpan RunnerLocationFreshness = TimeSpan.FromHours(24);
+    private static readonly SemaphoreSlim RunnerAlertLock = new(1, 1);
+    private const string RunnerAlertLeaseName = "runner-new-run-alerts";
 
     /// <summary>
     /// Builds a sanitized household email when a Runner claims a run.
@@ -376,10 +379,11 @@ public class NotificationService
     }
 
     /// <summary>
-    /// Selects eligible approved runners to notify about newly available runs:
-    /// skips pending/suspended runners, runners already on an active run, runners inside
-    /// RunnerAlertCooldown, and runners whose last known location is outside their radius.
-    /// Picks the single highest-payout matching run per runner.
+    /// Selects eligible approved runners to notify about un-alerted available runs:
+    /// skips already-alerted runs, pending/suspended runners, runners already on an active run,
+    /// runners inside RunnerAlertCooldown (tracked on RunnerProfile.LastRunAlertedAt, separate
+    /// from household Profile.LastNudgedAt), and runners with a fresh location outside their
+    /// exact ServiceRadiusKm. Picks the single highest-payout matching run per runner.
     /// </summary>
     public static List<(RunnerProfile Runner, Run Run)> SelectEligibleRunnersForAlert(
         IEnumerable<RunnerProfile> runners,
@@ -388,11 +392,15 @@ public class NotificationService
         DateTime utcNow)
     {
         var openRuns = availableRuns
-            .Where(r => r.Status == "available" && r.RunnerId == null && r.ExpiresAt > utcNow)
+            .Where(r => r.Status == "available"
+                     && r.RunnerId == null
+                     && r.ExpiresAt > utcNow
+                     && r.RunnerAlertedAt == null)
             .ToList();
         if (openRuns.Count == 0) return [];
 
         var cooldownCutoff = utcNow - RunnerAlertCooldown;
+        var locationCutoff = utcNow - RunnerLocationFreshness;
         var matches = new List<(RunnerProfile Runner, Run Run)>();
 
         foreach (var rp in runners)
@@ -400,12 +408,16 @@ public class NotificationService
             if (rp.ApprovalStatus != "approved") continue;
             if (rp.Profile is null || string.IsNullOrWhiteSpace(rp.Profile.Email)) continue;
             if (busyRunnerIds.Contains(rp.Id)) continue;
-            if (rp.Profile.LastNudgedAt is DateTime last && last >= cooldownCutoff) continue;
+            if (rp.LastRunAlertedAt is DateTime last && last >= cooldownCutoff) continue;
 
             IEnumerable<Run> matchingRuns;
-            if (rp.LastLat is double lat && rp.LastLng is double lng && RunCluster.HasValidCoords(lat, lng))
+            if (rp.LastLat is double lat
+                && rp.LastLng is double lng
+                && rp.LastLocationAt is DateTime locAt
+                && locAt >= locationCutoff
+                && RunCluster.HasValidCoords(lat, lng))
             {
-                var maxKm = Math.Max(5.0, rp.ServiceRadiusKm);
+                var maxKm = Math.Clamp(rp.ServiceRadiusKm, 1.0, 200.0);
                 matchingRuns = openRuns.Where(r =>
                     RunCluster.HasValidCoords(r.CentroidLat, r.CentroidLng)
                     && RunCluster.HaversineKm(lat, lng, r.CentroidLat, r.CentroidLng) <= maxKm);
@@ -427,54 +439,89 @@ public class NotificationService
     }
 
     /// <summary>
-    /// Alerts eligible approved Runners when newly available on-demand runs open up.
-    /// Checks MakeClient() before touching LastNudgedAt so unconfigured ACS never suppresses alerts.
+    /// Durably alerts eligible approved Runners about all un-alerted available runs
+    /// (covering GenerateRuns, AbsorbFullBinHouseholds, and RepriceAvailableRuns promotions).
+    /// Checks MakeClient() before acquiring any lock or stamping timestamps so unconfigured
+    /// ACS never suppresses future alerts.
     /// </summary>
-    public async Task<int> SendNewRunAvailableToRunners(IReadOnlyCollection<Guid> runIds)
+    public async Task<int> SendPendingNewRunAlertsAsync()
     {
-        if (runIds.Count == 0 || MakeClient() is null) return 0;
+        if (MakeClient() is null) return 0;
 
-        var utcNow = DateTime.UtcNow;
-        var liveRuns = await _db.Runs.AsNoTracking()
-            .Include(r => r.Stops)
-            .Where(r => runIds.Contains(r.Id)
-                     && r.Status == "available"
-                     && r.RunnerId == null
-                     && r.ExpiresAt > utcNow)
-            .ToListAsync();
-        if (liveRuns.Count == 0) return 0;
+        if (!await RunnerAlertLock.WaitAsync(TimeSpan.FromSeconds(2)))
+            return 0;
 
-        var busyRunnerIds = (await _db.Runs.AsNoTracking()
-            .Where(r => r.RunnerId != null
-                     && (r.Status == "claimed" || r.Status == "in_progress" || r.Status == "delivering"))
-            .Select(r => r.RunnerId!.Value)
-            .Distinct()
-            .ToListAsync()).ToHashSet();
-
-        var runners = await _db.RunnerProfiles
-            .Include(rp => rp.Profile)
-            .Where(rp => rp.ApprovalStatus == "approved"
-                      && rp.Profile.Email != null
-                      && rp.Profile.Email != "")
-            .ToListAsync();
-        if (runners.Count == 0) return 0;
-
-        var targets = SelectEligibleRunnersForAlert(runners, liveRuns, busyRunnerIds, utcNow);
-        if (targets.Count == 0) return 0;
-
-        var sent = 0;
-        foreach (var (runner, run) in targets)
+        try
         {
-            var (subject, body) = BuildNewRunAvailableEmail(runner.Profile.Name, run, run.Stops.Count);
-            if (await Send(runner.Profile.Email!, subject, body))
+            var alertHolder = Guid.NewGuid();
+            if (!await SingletonLease.TryAcquire(_db, RunnerAlertLeaseName, TimeSpan.FromMinutes(5), holder: alertHolder))
+                return 0;
+
+            try
             {
-                runner.Profile.LastNudgedAt = DateTime.UtcNow;
-                sent++;
+                var utcNow = DateTime.UtcNow;
+                var pendingRuns = await _db.Runs
+                    .Include(r => r.Stops)
+                    .Where(r => r.Status == "available"
+                             && r.RunnerId == null
+                             && r.ExpiresAt > utcNow
+                             && r.RunnerAlertedAt == null)
+                    .ToListAsync();
+                if (pendingRuns.Count == 0) return 0;
+
+                var busyRunnerIds = (await _db.Runs.AsNoTracking()
+                    .Where(r => r.RunnerId != null
+                             && (r.Status == "claimed" || r.Status == "in_progress" || r.Status == "delivering"))
+                    .Select(r => r.RunnerId!.Value)
+                    .Distinct()
+                    .ToListAsync()).ToHashSet();
+
+                var runners = await _db.RunnerProfiles
+                    .Include(rp => rp.Profile)
+                    .Where(rp => rp.ApprovalStatus == "approved"
+                              && rp.Profile.Email != null
+                              && rp.Profile.Email != "")
+                    .ToListAsync();
+                if (runners.Count == 0) return 0;
+
+                var targets = SelectEligibleRunnersForAlert(runners, pendingRuns, busyRunnerIds, utcNow);
+                if (targets.Count == 0) return 0;
+
+                var alertedRunIds = new HashSet<Guid>();
+                var sent = 0;
+                foreach (var (runner, run) in targets)
+                {
+                    var (subject, body) = BuildNewRunAvailableEmail(runner.Profile.Name, run, run.Stops.Count);
+                    if (await Send(runner.Profile.Email!, subject, body))
+                    {
+                        runner.LastRunAlertedAt = DateTime.UtcNow;
+                        alertedRunIds.Add(run.Id);
+                        sent++;
+                    }
+                }
+
+                if (sent > 0)
+                {
+                    var stamp = DateTime.UtcNow;
+                    foreach (var run in pendingRuns)
+                    {
+                        if (alertedRunIds.Contains(run.Id))
+                            run.RunnerAlertedAt = stamp;
+                    }
+                    await _db.SaveChangesAsync();
+                }
+
+                return sent;
+            }
+            finally
+            {
+                await SingletonLease.Release(_db, RunnerAlertLeaseName, holder: alertHolder, ct: CancellationToken.None);
             }
         }
-
-        if (sent > 0) await _db.SaveChangesAsync();
-        return sent;
+        finally
+        {
+            RunnerAlertLock.Release();
+        }
     }
 
     /// <summary>

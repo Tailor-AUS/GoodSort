@@ -42,6 +42,7 @@ export default function RunnerApp() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [userLat, setUserLat] = useState(-27.4810);
   const [userLng, setUserLng] = useState(153.0230);
+  const [hasRealLocation, setHasRealLocation] = useState(false);
   const heartbeatRef = useRef<NodeJS.Timeout>(undefined);
 
   const refreshData = useCallback(async () => {
@@ -70,9 +71,9 @@ export default function RunnerApp() {
     setRunnerId(runnerProfile.id);
     setRunnerApprovalStatus(runnerProfile.approvalStatus ?? "approved");
 
-    // Load marketplace data in parallel
+    // Load marketplace data in parallel using the runner's configured service radius
     const [runs, active, earningsData, boardData] = await Promise.all([
-      getAvailableRuns(userLat, userLng).catch(() => []),
+      getAvailableRuns(userLat, userLng, runnerProfile.serviceRadiusKm).catch(() => []),
       getActiveRun().catch(() => null),
       getRunnerEarnings().catch(() => null),
       getLeaderboard().catch(() => []),
@@ -91,6 +92,7 @@ export default function RunnerApp() {
         (pos) => {
           setUserLat(pos.coords.latitude);
           setUserLng(pos.coords.longitude);
+          setHasRealLocation(true);
         },
         () => {}, // Use defaults on error
         { enableHighAccuracy: false, timeout: 5000 }
@@ -104,8 +106,9 @@ export default function RunnerApp() {
   }, [refreshData]);
 
   // Location heartbeat every 60s when authenticated as an approved enrolled Runner
+  // with a real geolocation fix (never persist placeholder default Brisbane coords).
   useEffect(() => {
-    if (!user || !hasRunnerProfile || runnerApprovalStatus !== "approved") return;
+    if (!user || !hasRunnerProfile || runnerApprovalStatus !== "approved" || !hasRealLocation) return;
     heartbeatRef.current = setInterval(() => {
       sendHeartbeat(userLat, userLng, true).catch(() => {});
     }, 60000);
@@ -117,7 +120,7 @@ export default function RunnerApp() {
       if (heartbeatRef.current) clearInterval(heartbeatRef.current);
       sendHeartbeat(userLat, userLng, false).catch(() => {}); // Go offline
     };
-  }, [user, hasRunnerProfile, runnerApprovalStatus, userLat, userLng]);
+  }, [user, hasRunnerProfile, runnerApprovalStatus, hasRealLocation, userLat, userLng]);
 
   // ── Marketplace Actions ──
 

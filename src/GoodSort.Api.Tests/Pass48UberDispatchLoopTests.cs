@@ -9,12 +9,14 @@ namespace GoodSort.Api.Tests;
 
 /// <summary>
 /// Pins Pass 48 two-sided Uber on-demand dispatch loop:
-/// 1. SelectEligibleRunnersForAlert filters approval, 4-hour cooldown, active runs, and
-///    service radius, picking the single highest-payout matching run per runner.
+/// 1. SelectEligibleRunnersForAlert uses dedicated RunnerProfile.LastRunAlertedAt cooldown
+///    (independent of Profile.LastNudgedAt), respects exact 1-200 km ServiceRadiusKm, treats
+///    stale LastLocationAt (>24h) as unlocated, skips already-alerted runs, approval, active
+///    runs, and picks the single highest-payout matching run per runner.
 /// 2. BuildNewRunAvailableEmail omits PII, escapes HTML, strips CR/LF, and links to /runner.
 /// 3. BuildRunClaimedHouseholdEmail distinguishes opted-in homes (BinIsOut == true) from
 ///    unnotified pilot-staged homes (BinIsOut == false).
-/// 4. SendNewRunAvailableToRunners never stamps LastNudgedAt when ACS is unconfigured.
+/// 4. SendPendingNewRunAlertsAsync never stamps LastRunAlertedAt or RunnerAlertedAt when ACS is unconfigured.
 /// 5. PickupReminderService.LoadCandidateHouseholdsAsync includes opted-in waitlisted homes
 ///    on claimed runs while excluding un-opted waitlisted homes.
 /// </summary>
@@ -86,13 +88,72 @@ public class Pass48UberDispatchLoopTests
             CreatedAt = Now,
         };
 
+        var alreadyAlertedRun = new Run
+        {
+            Status = "available",
+            RunnerId = null,
+            AreaName = "Rocklea",
+            CentroidLat = -27.5400,
+            CentroidLng = 153.0050,
+            EstimatedContainers = 3000,
+            EstimatedPayoutCents = 9000,
+            ExpiresAt = Now.AddHours(6),
+            RunnerAlertedAt = Now.AddMinutes(-10),
+            CreatedAt = Now.AddMinutes(-20),
+        };
+        var smallRadiusTestRun = new Run
+        {
+            Status = "available",
+            RunnerId = null,
+            AreaName = "Yeronga",
+            CentroidLat = -27.5030, // ~3.0 km north of -27.5300
+            CentroidLng = 153.0250,
+            EstimatedContainers = 1000,
+            EstimatedPayoutCents = 3000,
+            ExpiresAt = Now.AddHours(6),
+            CreatedAt = Now.AddMinutes(-3),
+        };
+
+        // Recent household nudge (Profile.LastNudgedAt) must NOT suppress Runner alerts!
         var approvedInRadius = new RunnerProfile
         {
             ApprovalStatus = "approved",
             ServiceRadiusKm = 10.0,
             LastLat = -27.5300,
             LastLng = 153.0250,
-            Profile = new Profile { Name = "Alex", Email = "alex@runner.test", LastNudgedAt = Now.AddHours(-5) },
+            LastLocationAt = Now.AddHours(-1),
+            LastRunAlertedAt = Now.AddHours(-5),
+            Profile = new Profile { Name = "Alex", Email = "alex@runner.test", LastNudgedAt = Now.AddMinutes(-10) },
+        };
+        // Small radius (2 km) must exclude Yeronga (3 km away) and keep nearby Moorooka/Tarragindi
+        var smallRadiusRunner = new RunnerProfile
+        {
+            ApprovalStatus = "approved",
+            ServiceRadiusKm = 2.0,
+            LastLat = -27.5300,
+            LastLng = 153.0250,
+            LastLocationAt = Now.AddMinutes(-30),
+            Profile = new Profile { Name = "Mini", Email = "mini@runner.test" },
+        };
+        // Runner at 2 km radius centered on Yeronga south edge (3 km from Moorooka) gets NOTHING if Moorooka is 3 km away
+        var smallRadiusOutOfRange = new RunnerProfile
+        {
+            ApprovalStatus = "approved",
+            ServiceRadiusKm = 2.0,
+            LastLat = -27.5600, // ~3.3 km south of Moorooka (-27.5300)
+            LastLng = 153.0250,
+            LastLocationAt = Now.AddMinutes(-30),
+            Profile = new Profile { Name = "TinyFar", Email = "tinyfar@runner.test" },
+        };
+        // Stale location (>24h) is treated as unlocated so runner still sees open runs
+        var staleLocationRunner = new RunnerProfile
+        {
+            ApprovalStatus = "approved",
+            ServiceRadiusKm = 5.0,
+            LastLat = -27.3000,
+            LastLng = 153.0000,
+            LastLocationAt = Now.AddHours(-30),
+            Profile = new Profile { Name = "Stale", Email = "stale@runner.test" },
         };
         var approvedNoCoords = new RunnerProfile
         {
@@ -100,7 +161,8 @@ public class Pass48UberDispatchLoopTests
             ServiceRadiusKm = 10.0,
             LastLat = null,
             LastLng = null,
-            Profile = new Profile { Name = "Sam", Email = "sam@runner.test", LastNudgedAt = null },
+            LastRunAlertedAt = null,
+            Profile = new Profile { Name = "Sam", Email = "sam@runner.test" },
         };
         var pendingRunner = new RunnerProfile
         {
@@ -124,7 +186,8 @@ public class Pass48UberDispatchLoopTests
         {
             ApprovalStatus = "approved",
             ServiceRadiusKm = 10.0,
-            Profile = new Profile { Name = "Recent", Email = "recent@runner.test", LastNudgedAt = Now.AddHours(-2) },
+            LastRunAlertedAt = Now.AddHours(-2),
+            Profile = new Profile { Name = "Recent", Email = "recent@runner.test", LastNudgedAt = null },
         };
         var outOfRadiusRunner = new RunnerProfile
         {
@@ -132,6 +195,7 @@ public class Pass48UberDispatchLoopTests
             ServiceRadiusKm = 5.0,
             LastLat = -27.3000,
             LastLng = 153.0000,
+            LastLocationAt = Now.AddMinutes(-15),
             Profile = new Profile { Name = "North", Email = "north@runner.test" },
         };
         var noEmailRunner = new RunnerProfile
@@ -142,15 +206,21 @@ public class Pass48UberDispatchLoopTests
         };
 
         var matches = NotificationService.SelectEligibleRunnersForAlert(
-            [approvedInRadius, approvedNoCoords, pendingRunner, suspendedRunner, busyRunner, cooledDownRunner, outOfRadiusRunner, noEmailRunner],
-            [moorookaRun, highPayoutNearRun, farRun, expiredRun, belowThresholdRun],
+            [approvedInRadius, smallRadiusRunner, smallRadiusOutOfRange, staleLocationRunner, approvedNoCoords, pendingRunner, suspendedRunner, busyRunner, cooledDownRunner, outOfRadiusRunner, noEmailRunner],
+            [moorookaRun, highPayoutNearRun, smallRadiusTestRun, farRun, expiredRun, belowThresholdRun, alreadyAlertedRun],
             new HashSet<Guid> { busyRunner.Id },
             Now);
 
-        Assert.Equal(2, matches.Count);
+        Assert.Equal(4, matches.Count);
 
         var alexMatch = Assert.Single(matches, m => m.Runner.Id == approvedInRadius.Id);
         Assert.Equal(highPayoutNearRun.Id, alexMatch.Run.Id);
+
+        var miniMatch = Assert.Single(matches, m => m.Runner.Id == smallRadiusRunner.Id);
+        Assert.Equal(highPayoutNearRun.Id, miniMatch.Run.Id); // 1.5 km away (Yeronga at 3.0 km excluded)
+
+        var staleMatch = Assert.Single(matches, m => m.Runner.Id == staleLocationRunner.Id);
+        Assert.Equal(farRun.Id, staleMatch.Run.Id); // treated as unlocated; highest un-alerted payout
 
         var samMatch = Assert.Single(matches, m => m.Runner.Id == approvedNoCoords.Id);
         Assert.Equal(farRun.Id, samMatch.Run.Id);
@@ -212,7 +282,7 @@ public class Pass48UberDispatchLoopTests
     }
 
     [Fact]
-    public async Task SendNewRunAvailableToRunners_does_not_stamp_LastNudgedAt_when_ACS_unconfigured()
+    public async Task SendPendingNewRunAlertsAsync_does_not_stamp_timestamps_when_ACS_unconfigured()
     {
         var opts = new DbContextOptionsBuilder<GoodSortDbContext>()
             .UseInMemoryDatabase($"pass48-no-acs-{Guid.NewGuid():N}")
@@ -221,7 +291,8 @@ public class Pass48UberDispatchLoopTests
 
         var profile = new Profile { Name = "Driver", Email = "driver@pass48.test", LastNudgedAt = null };
         db.Profiles.Add(profile);
-        db.RunnerProfiles.Add(new RunnerProfile { ProfileId = profile.Id, Profile = profile, ApprovalStatus = "approved" });
+        var rp = new RunnerProfile { ProfileId = profile.Id, Profile = profile, ApprovalStatus = "approved", LastRunAlertedAt = null };
+        db.RunnerProfiles.Add(rp);
         var depot = new Depot { Name = "Depot", Address = "1 Depot Rd", Lat = -27.53, Lng = 153.01 };
         db.Depots.Add(depot);
         var run = new Run
@@ -232,6 +303,7 @@ public class Pass48UberDispatchLoopTests
             EstimatedContainers = 800,
             EstimatedPayoutCents = 2400,
             ExpiresAt = DateTime.UtcNow.AddHours(6),
+            RunnerAlertedAt = null,
         };
         db.Runs.Add(run);
         await db.SaveChangesAsync();
@@ -239,9 +311,10 @@ public class Pass48UberDispatchLoopTests
         var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>()).Build();
         var svc = new NotificationService(db, cfg, NullLogger<NotificationService>.Instance);
 
-        var sent = await svc.SendNewRunAvailableToRunners([run.Id]);
+        var sent = await svc.SendPendingNewRunAlertsAsync();
         Assert.Equal(0, sent);
-        Assert.Null((await db.Profiles.AsNoTracking().FirstAsync(p => p.Id == profile.Id)).LastNudgedAt);
+        Assert.Null((await db.RunnerProfiles.AsNoTracking().FirstAsync(r => r.Id == rp.Id)).LastRunAlertedAt);
+        Assert.Null((await db.Runs.AsNoTracking().FirstAsync(r => r.Id == run.Id)).RunnerAlertedAt);
     }
 
     [Fact]
