@@ -9,11 +9,120 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+  pull-requests: write
+
 jobs:
-  build_and_deploy_job:
+  changes:
     if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'closed')
     runs-on: ubuntu-latest
+    name: Detect frontend changes
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          event = os.environ["EVENT_NAME"]
+          pr_number = os.environ.get("PR_NUMBER", "")
+          before_sha = os.environ.get("BEFORE_SHA", "")
+          head_sha = os.environ.get("HEAD_SHA", "")
+          output_path = os.environ["GITHUB_OUTPUT"]
+
+          FRONTEND_RE = re.compile(
+              r"^(app|lib|public)/"
+              r"|^(package\.json|package-lock\.json|next\.config\.ts|tsconfig\.json|postcss\.config\.mjs)$"
+              r"|^scripts/submit-indexnow\.mjs$"
+              r"|^\.github/workflows/azure-static-web-apps-kind-mushroom-0fe89a200\.yml$"
+          )
+
+          def write_output(frontend: bool, reason: str) -> None:
+              print(f"Frontend change detection ({reason}): frontend={frontend}")
+              with open(output_path, "a", encoding="utf-8") as fh:
+                  fh.write(f"frontend={'true' if frontend else 'false'}\n")
+
+          def fail_open(reason: str) -> None:
+              print(f"::warning title=SWA change detection fail-open::{reason}. Running frontend build.")
+              write_output(True, reason)
+
+          files: list[str] = []
+          if event == "pull_request" and pr_number:
+              proc = subprocess.run(
+                  [
+                      "gh",
+                      "api",
+                      "--paginate",
+                      f"repos/{repo}/pulls/{pr_number}/files",
+                      "--jq",
+                      ".[] | .filename, (.previous_filename // empty)",
+                  ],
+                  capture_output=True,
+                  text=True,
+              )
+              if proc.returncode != 0:
+                  fail_open(f"gh api PR files failed ({proc.returncode})")
+                  sys.exit(0)
+              files = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+          elif event == "push":
+              if not before_sha or set(before_sha) == {"0"}:
+                  fail_open("Initial push or zero before SHA")
+                  sys.exit(0)
+              proc = subprocess.run(
+                  ["gh", "api", f"repos/{repo}/compare/{before_sha}...{head_sha}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if proc.returncode != 0:
+                  fail_open(f"gh api compare failed ({proc.returncode})")
+                  sys.exit(0)
+              try:
+                  data = json.loads(proc.stdout)
+              except json.JSONDecodeError as exc:
+                  fail_open(f"Invalid compare JSON ({exc})")
+                  sys.exit(0)
+              raw_files = data.get("files") or []
+              if len(raw_files) >= 300:
+                  fail_open("Compare API returned 300+ files (possibly truncated)")
+                  sys.exit(0)
+              for f in raw_files:
+                  if f.get("filename"):
+                      files.append(f["filename"])
+                  if f.get("previous_filename"):
+                      files.append(f["previous_filename"])
+          else:
+              fail_open(f"Unhandled event '{event}'")
+              sys.exit(0)
+
+          if not files:
+              fail_open("No changed files returned")
+              sys.exit(0)
+
+          write_output(any(FRONTEND_RE.search(f) for f in files), f"{len(files)} file(s)")
+          PY
+
+  build_and_deploy_job:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'closed'))
+    runs-on: ubuntu-latest
     name: Build and Deploy Job
+    concurrency:
+      group: swa-deploy-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -24,6 +133,14 @@ jobs:
           # --experimental-strip-types, which needs 22.6+.
           node-version: "22"
           cache: npm
+
+      - name: Cache Next.js build
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ hashFiles('app/**', 'lib/**') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
 
       - name: Install, Verify, and Build
         run: |

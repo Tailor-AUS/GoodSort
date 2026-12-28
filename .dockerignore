@@ -1,0 +1,22 @@
+# Ignore everything by default so Docker / ACR build context stays <5 MB
+# (previously 1.625 GB with .git, app, public, 3d-models, ios, publish, bin/obj).
+*
+
+# Allowlist only what Dockerfile copies
+!Dockerfile
+!src
+!src/GoodSort.Api
+!src/GoodSort.Api/**
+!src/GoodSort.ServiceDefaults
+!src/GoodSort.ServiceDefaults/**
+
+# Never ship local build/test artifacts inside allowed projects
+**/bin
+**/bin/**
+**/obj
+**/obj/**
+**/publish
+**/publish/**
+**/*.user
+**/*.suo
+**/.DS_Store
