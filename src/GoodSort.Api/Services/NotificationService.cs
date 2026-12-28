@@ -308,9 +308,179 @@ public class NotificationService
         return sent;
     }
 
+    public static readonly TimeSpan RunnerAlertCooldown = TimeSpan.FromHours(4);
+
     /// <summary>
-    /// Emails households on a newly claimed run whose bags are not yet marked on the kerb,
-    /// so daytime runs never send a Runner to an un-notified kerb.
+    /// Builds a sanitized household email when a Runner claims a run.
+    /// Differentiates opted-in on-demand households (BinIsOut == true) from
+    /// unnotified pilot-staged households (BinIsOut == false).
+    /// </summary>
+    public static (string Subject, string HtmlBody) BuildRunClaimedHouseholdEmail(string? memberName, Household hh)
+    {
+        var rawSuburb = TitleSuburb(hh.Suburb);
+        var placeHtml = Html(rawSuburb);
+        var addressHtml = Html(hh.Address);
+        var helloHtml = Html(string.IsNullOrWhiteSpace(memberName) ? "there" : memberName);
+
+        if (hh.BinIsOut)
+        {
+            var subject = SingleLineSubject($"Runner on the way — your {rawSuburb} pickup is claimed");
+            var body = $@"
+                  <div style='font-family:Inter,system-ui,sans-serif;max-width:480px;margin:0 auto;padding:32px 20px;color:#0f172a'>
+                    <h1 style='font-size:22px;font-weight:800;margin:0 0 8px'>Runner on the way for {placeHtml}</h1>
+                    <p style='color:#64748b;font-size:14px;margin:0 0 16px'>Hi {helloHtml},</p>
+                    <p style='font-size:14px;line-height:1.55'>A Good Sort Runner has claimed your on-demand pickup request. Check that your QR-tagged sorted bags are out at the kerb at <b>{addressHtml}</b>. Your 8¢ sorting credits clear after depot verification.</p>
+                    <p style='font-size:14px;margin:20px 0'><a href='https://thegoodsort.org/bags' style='display:inline-block;background:#16a34a;color:#fff;font-weight:700;text-decoration:none;padding:12px 18px;border-radius:12px'>Open QR Bag Tags</a></p>
+                    <p style='font-size:12px;color:#94a3b8;margin-top:24px'>The Good Sort · {placeHtml}</p>
+                  </div>";
+            return (subject, body);
+        }
+
+        var urgentSubject = SingleLineSubject($"Runner claimed your {rawSuburb} pickup — bag out now");
+        var urgentBody = $@"
+                  <div style='font-family:Inter,system-ui,sans-serif;max-width:480px;margin:0 auto;padding:32px 20px;color:#0f172a'>
+                    <h1 style='font-size:22px;font-weight:800;margin:0 0 8px'>Runner claimed your {placeHtml} pickup</h1>
+                    <p style='color:#64748b;font-size:14px;margin:0 0 16px'>Hi {helloHtml},</p>
+                    <p style='font-size:14px;line-height:1.55'>A Good Sort Runner has claimed your pickup run. Seal your sorted home bags, attach QR tags, and place them at the kerb at <b>{addressHtml}</b>.</p>
+                    <p style='font-size:14px;margin:20px 0'><a href='https://thegoodsort.org/bags' style='display:inline-block;background:#16a34a;color:#fff;font-weight:700;text-decoration:none;padding:12px 18px;border-radius:12px'>Open QR Bag Tags &amp; Mark on Kerb</a></p>
+                    <p style='font-size:12px;color:#94a3b8;margin-top:24px'>The Good Sort · {placeHtml}</p>
+                  </div>";
+        return (urgentSubject, urgentBody);
+    }
+
+    /// <summary>
+    /// Builds a zero-PII email alert inviting an approved Runner to claim a newly available run.
+    /// Never includes street addresses, household names, or member emails.
+    /// </summary>
+    public static (string Subject, string HtmlBody) BuildNewRunAvailableEmail(string? runnerName, Run run, int stopCount)
+    {
+        var rawArea = string.IsNullOrWhiteSpace(run.AreaName) ? "Brisbane" : run.AreaName.Trim();
+        var areaHtml = Html(rawArea);
+        var helloHtml = Html(string.IsNullOrWhiteSpace(runnerName) ? "there" : runnerName);
+        var payout = (run.EstimatedPayoutCents / 100.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+        var subject = SingleLineSubject($"New {rawArea} run ready — ${payout} ({run.EstimatedContainers} cans)");
+        var stopLabel = stopCount == 1 ? "1 stop" : $"{stopCount} stops";
+        var body = $@"
+                  <div style='font-family:Inter,system-ui,sans-serif;max-width:480px;margin:0 auto;padding:32px 20px;color:#0f172a'>
+                    <h1 style='font-size:22px;font-weight:800;margin:0 0 8px'>New {areaHtml} run ready</h1>
+                    <p style='color:#64748b;font-size:14px;margin:0 0 16px'>Hi {helloHtml},</p>
+                    <p style='font-size:14px;line-height:1.55'>An on-demand pickup run is open in <b>{areaHtml}</b>:</p>
+                    <div style='background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:16px;margin:16px 0'>
+                      <p style='font-size:20px;font-weight:800;color:#166534;margin:0 0 4px'>${payout} est. payout</p>
+                      <p style='font-size:13px;color:#166534;margin:0'>{run.EstimatedContainers} containers · {stopLabel} · {run.PerContainerCents}¢/container</p>
+                    </div>
+                    <p style='font-size:14px;margin:20px 0'><a href='https://thegoodsort.org/runner' style='display:inline-block;background:#16a34a;color:#fff;font-weight:700;text-decoration:none;padding:12px 18px;border-radius:12px'>View &amp; Claim Run</a></p>
+                    <p style='font-size:12px;color:#94a3b8;margin-top:24px'>The Good Sort · Brisbane Runners</p>
+                  </div>";
+        return (subject, body);
+    }
+
+    /// <summary>
+    /// Selects eligible approved runners to notify about newly available runs:
+    /// skips pending/suspended runners, runners already on an active run, runners inside
+    /// RunnerAlertCooldown, and runners whose last known location is outside their radius.
+    /// Picks the single highest-payout matching run per runner.
+    /// </summary>
+    public static List<(RunnerProfile Runner, Run Run)> SelectEligibleRunnersForAlert(
+        IEnumerable<RunnerProfile> runners,
+        IEnumerable<Run> availableRuns,
+        ISet<Guid> busyRunnerIds,
+        DateTime utcNow)
+    {
+        var openRuns = availableRuns
+            .Where(r => r.Status == "available" && r.RunnerId == null && r.ExpiresAt > utcNow)
+            .ToList();
+        if (openRuns.Count == 0) return [];
+
+        var cooldownCutoff = utcNow - RunnerAlertCooldown;
+        var matches = new List<(RunnerProfile Runner, Run Run)>();
+
+        foreach (var rp in runners)
+        {
+            if (rp.ApprovalStatus != "approved") continue;
+            if (rp.Profile is null || string.IsNullOrWhiteSpace(rp.Profile.Email)) continue;
+            if (busyRunnerIds.Contains(rp.Id)) continue;
+            if (rp.Profile.LastNudgedAt is DateTime last && last >= cooldownCutoff) continue;
+
+            IEnumerable<Run> matchingRuns;
+            if (rp.LastLat is double lat && rp.LastLng is double lng && RunCluster.HasValidCoords(lat, lng))
+            {
+                var maxKm = Math.Max(5.0, rp.ServiceRadiusKm);
+                matchingRuns = openRuns.Where(r =>
+                    RunCluster.HasValidCoords(r.CentroidLat, r.CentroidLng)
+                    && RunCluster.HaversineKm(lat, lng, r.CentroidLat, r.CentroidLng) <= maxKm);
+            }
+            else
+            {
+                matchingRuns = openRuns;
+            }
+
+            var best = matchingRuns
+                .OrderByDescending(r => r.EstimatedPayoutCents)
+                .ThenBy(r => r.CreatedAt)
+                .FirstOrDefault();
+            if (best is not null)
+                matches.Add((rp, best));
+        }
+
+        return matches;
+    }
+
+    /// <summary>
+    /// Alerts eligible approved Runners when newly available on-demand runs open up.
+    /// Checks MakeClient() before touching LastNudgedAt so unconfigured ACS never suppresses alerts.
+    /// </summary>
+    public async Task<int> SendNewRunAvailableToRunners(IReadOnlyCollection<Guid> runIds)
+    {
+        if (runIds.Count == 0 || MakeClient() is null) return 0;
+
+        var utcNow = DateTime.UtcNow;
+        var liveRuns = await _db.Runs.AsNoTracking()
+            .Include(r => r.Stops)
+            .Where(r => runIds.Contains(r.Id)
+                     && r.Status == "available"
+                     && r.RunnerId == null
+                     && r.ExpiresAt > utcNow)
+            .ToListAsync();
+        if (liveRuns.Count == 0) return 0;
+
+        var busyRunnerIds = (await _db.Runs.AsNoTracking()
+            .Where(r => r.RunnerId != null
+                     && (r.Status == "claimed" || r.Status == "in_progress" || r.Status == "delivering"))
+            .Select(r => r.RunnerId!.Value)
+            .Distinct()
+            .ToListAsync()).ToHashSet();
+
+        var runners = await _db.RunnerProfiles
+            .Include(rp => rp.Profile)
+            .Where(rp => rp.ApprovalStatus == "approved"
+                      && rp.Profile.Email != null
+                      && rp.Profile.Email != "")
+            .ToListAsync();
+        if (runners.Count == 0) return 0;
+
+        var targets = SelectEligibleRunnersForAlert(runners, liveRuns, busyRunnerIds, utcNow);
+        if (targets.Count == 0) return 0;
+
+        var sent = 0;
+        foreach (var (runner, run) in targets)
+        {
+            var (subject, body) = BuildNewRunAvailableEmail(runner.Profile.Name, run, run.Stops.Count);
+            if (await Send(runner.Profile.Email!, subject, body))
+            {
+                runner.Profile.LastNudgedAt = DateTime.UtcNow;
+                sent++;
+            }
+        }
+
+        if (sent > 0) await _db.SaveChangesAsync();
+        return sent;
+    }
+
+    /// <summary>
+    /// Emails households on a newly claimed run: urgent bag-out alert for unnotified
+    /// pilot-staged homes (!BinIsOut), and a "Runner on the way" confirmation for opted-in
+    /// on-demand homes (BinIsOut).
     /// </summary>
     public async Task<int> SendRunClaimedBagOutAlert(Guid runId)
     {
@@ -332,27 +502,17 @@ public class NotificationService
 
         var households = await _db.Households
             .Include(h => h.Members)
-            .Where(h => householdIds.Contains(h.Id) && !h.BinIsOut)
+            .Where(h => householdIds.Contains(h.Id))
             .ToListAsync();
         if (households.Count == 0) return 0;
 
         var sent = 0;
         foreach (var hh in households)
         {
-            var placeHtml = Html(TitleSuburb(hh.Suburb));
-            var addressHtml = Html(hh.Address);
             foreach (var member in hh.Members.Where(m => !string.IsNullOrWhiteSpace(m.Email)))
             {
-                var helloHtml = Html(string.IsNullOrWhiteSpace(member.Name) ? "there" : member.Name);
-                var body = $@"
-                  <div style='font-family:Inter,system-ui,sans-serif;max-width:480px;margin:0 auto;padding:32px 20px;color:#0f172a'>
-                    <h1 style='font-size:22px;font-weight:800;margin:0 0 8px'>Runner claimed your {placeHtml} pickup</h1>
-                    <p style='color:#64748b;font-size:14px;margin:0 0 16px'>Hi {helloHtml},</p>
-                    <p style='font-size:14px;line-height:1.55'>A Good Sort Runner has claimed your suburb run. Seal your sorted home bags, attach QR tags, and place them at the kerb at <b>{addressHtml}</b>.</p>
-                    <p style='font-size:14px;margin:20px 0'><a href='https://thegoodsort.org/bags' style='display:inline-block;background:#16a34a;color:#fff;font-weight:700;text-decoration:none;padding:12px 18px;border-radius:12px'>Open QR Bag Tags &amp; Mark on Kerb</a></p>
-                    <p style='font-size:12px;color:#94a3b8;margin-top:24px'>The Good Sort · {placeHtml}</p>
-                  </div>";
-                if (await Send(member.Email!, $"Runner claimed your {TitleSuburb(hh.Suburb)} pickup — bag out now", body))
+                var (subject, body) = BuildRunClaimedHouseholdEmail(member.Name, hh);
+                if (await Send(member.Email!, subject, body))
                 {
                     member.LastNudgedAt = DateTime.UtcNow;
                     sent++;

@@ -258,7 +258,7 @@ export default function RunnerApp() {
               Sign in to run suburb drops
             </h1>
             <p className="text-[13px] text-white/85 leading-relaxed mb-6">
-              Register as a Brisbane Runner or sign in to claim 1,000-container suburb runs, scan kerbside QR bag tags, and get paid via PayID or BSB.
+              Register as a Brisbane Runner or sign in to claim on-demand 3 km pickup runs, scan kerbside QR bag tags, and get paid via PayID or BSB.
             </p>
             <Link
               href="/runner/signup"
@@ -295,7 +295,7 @@ export default function RunnerApp() {
               Become a Suburb Runner
             </h1>
             <p className="text-[13px] text-white/85 leading-relaxed mb-6">
-              Add your vehicle details first to claim 1,000-container suburb runs, scan kerbside QR bag tags, and earn driver bounties.
+              Add your vehicle details first to claim on-demand 3 km pickup runs, scan kerbside QR bag tags, and earn driver bounties.
             </p>
             <Link
               href="/runner/signup"

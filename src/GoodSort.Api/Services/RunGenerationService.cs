@@ -85,6 +85,8 @@ public class RunGenerationService : BackgroundService
             return (false, existingAvailable);
         }
 
+        var newlyAvailableRunIds = new HashSet<Guid>();
+        int availableCount;
         try
         {
             using var scope = _services.CreateScope();
@@ -131,8 +133,10 @@ public class RunGenerationService : BackgroundService
                     {
                         await PruneCancelledStops(db, pricing, minPayoutCents);
                     }
-                    await AbsorbFullBinHouseholds(db, pricing, minPayoutCents);
-                    await GenerateRuns(db, pricing, minPayoutCents, forcePilotCollecting);
+                    foreach (var promotedId in await AbsorbFullBinHouseholds(db, pricing, minPayoutCents))
+                        newlyAvailableRunIds.Add(promotedId);
+                    foreach (var createdId in await GenerateRuns(db, pricing, minPayoutCents, forcePilotCollecting))
+                        newlyAvailableRunIds.Add(createdId);
 
                     if ((DateTime.UtcNow - _lastRepriceAt).TotalMinutes >= 30)
                     {
@@ -147,8 +151,7 @@ public class RunGenerationService : BackgroundService
                     SignalWake();
                 }
 
-                var availableCount = await db.Runs.CountAsync(r => r.Status == "available", ct);
-                return (true, availableCount);
+                availableCount = await db.Runs.CountAsync(r => r.Status == "available", ct);
             }
             finally
             {
@@ -162,6 +165,25 @@ public class RunGenerationService : BackgroundService
         {
             _localPassLock.Release();
         }
+
+        // Send runner alerts strictly AFTER releasing both _localPassLock and SingletonLease
+        // so outbound SMTP/ACS latency never stalls run generation or cancels.
+        if (newlyAvailableRunIds.Count > 0)
+        {
+            try
+            {
+                using var notifyScope = _services.CreateScope();
+                var notif = notifyScope.ServiceProvider.GetService<NotificationService>();
+                if (notif is not null)
+                    await notif.SendNewRunAvailableToRunners(newlyAvailableRunIds);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to send new-run Runner alerts for {Count} run(s)", newlyAvailableRunIds.Count);
+            }
+        }
+
+        return (true, availableCount);
     }
 
     /// <summary>
@@ -393,7 +415,7 @@ public class RunGenerationService : BackgroundService
             ? mp
             : DefaultMinPayoutCents;
 
-    private async Task GenerateRuns(
+    private async Task<List<Guid>> GenerateRuns(
         GoodSortDbContext db,
         PricingService pricing,
         int minPayoutCents,
@@ -449,10 +471,10 @@ public class RunGenerationService : BackgroundService
             .OrderByDescending(b => HouseholdCredit.EstimatedContainers(b.PendingContainers))
             .ToList();
 
-        if (readyBins.Count == 0) return;
+        if (readyBins.Count == 0) return [];
 
         var dropPoint = await db.Depots.FirstOrDefaultAsync();
-        if (dropPoint == null) return;
+        if (dropPoint == null) return [];
 
         var clusters = new List<(List<Bin> Bins, string Area)>();
         foreach (var (groupBins, areaName) in RunCluster.ClusterByProximity(
@@ -486,6 +508,7 @@ public class RunGenerationService : BackgroundService
         }
 
         var seenHouseKeys = new HashSet<string>(activeRunHouseKeys, StringComparer.OrdinalIgnoreCase);
+        var createdAvailableRunIds = new List<Guid>();
         foreach (var (rawCluster, areaName) in clusters)
         {
             // Deduplicate stops by physical street address across both existing active/open
@@ -594,6 +617,8 @@ public class RunGenerationService : BackgroundService
             run.Status = run.EstimatedPayoutCents >= minPayoutCents
                 ? "available"
                 : "below_threshold";
+            if (run.Status == "available")
+                createdAvailableRunIds.Add(run.Id);
 
             _logger.LogInformation(
                 "Run {RunId}: {Status} {Focus} — {Stops} stops, {Containers} containers, ${Payout} payout, {Weight:F1}kg in {Area}",
@@ -602,6 +627,7 @@ public class RunGenerationService : BackgroundService
         }
 
         await db.SaveChangesAsync();
+        return createdAvailableRunIds;
     }
 
     /// <summary>
@@ -609,7 +635,7 @@ public class RunGenerationService : BackgroundService
     /// existing unclaimed run, re-pricing it and promoting below-threshold runs
     /// once combined payout crosses the minimum threshold.
     /// </summary>
-    private async Task AbsorbFullBinHouseholds(GoodSortDbContext db, PricingService pricing, int minPayoutCents)
+    private async Task<List<Guid>> AbsorbFullBinHouseholds(GoodSortDbContext db, PricingService pricing, int minPayoutCents)
     {
         // Find households with BinIsOut=true (user flagged "bin is full")
         // whose bin is NOT already in an active run
@@ -650,7 +676,7 @@ public class RunGenerationService : BackgroundService
             .ThenBy(h => h.Id)
             .ToList();
 
-        if (flaggedHouseholds.Count == 0) return;
+        if (flaggedHouseholds.Count == 0) return [];
 
         // Find nearby available/below_threshold runs to absorb them into
         var openRuns = await db.Runs
@@ -749,6 +775,7 @@ public class RunGenerationService : BackgroundService
                 hh.Id, nearestRun.Run.Id, nearestRun.Run.AreaName);
         }
 
+        var promotedRunIds = new List<Guid>();
         foreach (var run in touchedRuns)
         {
             var orderedStops = run.Stops.OrderBy(s => s.Sequence).ToList();
@@ -780,11 +807,16 @@ public class RunGenerationService : BackgroundService
             if (run.Status == "below_threshold" && run.EstimatedPayoutCents >= minPayoutCents)
             {
                 run.Status = "available";
+                promotedRunIds.Add(run.Id);
             }
         }
 
         if (absorbed > 0)
+        {
             await db.SaveChangesAsync();
+            return promotedRunIds;
+        }
+        return [];
     }
 
     private static async Task<HashSet<string>> LoadActiveRunHouseKeysAsync(GoodSortDbContext db, List<Guid> activeBinIds)
