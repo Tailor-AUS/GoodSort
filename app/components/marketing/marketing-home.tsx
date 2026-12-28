@@ -96,7 +96,8 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
     : null;
   const cluster = dayClusterStats(local, dayHint) ?? dayClusterStats(local);
   const scanned = place ? (local?.containers ?? cluster?.containers ?? 0) : null;
-  const placeIsActive = !!(local?.live ?? cluster?.live) || (local?.households ?? 0) > 0;
+  const placeIsLive = !!(local?.live ?? cluster?.live);
+  const placeHouseholds = local?.households ?? 0;
   const shareUrl = streetInviteUrl({ suburb: place, day: dayHint, dayName: cluster?.dayName });
   const shareMessage = inviteMessage(shareUrl, place, {
     dayName: cluster?.dayName,
@@ -431,9 +432,9 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
                     ? "Checking…"
                     : (scanned ?? 0) > 0
                       ? `${(scanned ?? 0).toLocaleString()} pending`
-                      : placeIsActive
+                      : placeIsLive
                         ? "Active"
-                        : "Open"}
+                        : "Founding"}
                 </span>
               </div>
               <p className="text-[15px] font-semibold text-white">
@@ -441,9 +442,11 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
                   ? `Loading live ${place} activity…`
                   : (scanned ?? 0) > 0
                     ? `${scanned?.toLocaleString()} container${scanned === 1 ? "" : "s"} pending in ${place} — tap Request Pickup when ready to pool within 3 km.`
-                    : placeIsActive
+                    : placeIsLive
                       ? `${place} is active — scan containers for 8¢ and tap Request Pickup whenever your bags are full.`
-                      : `Be the first to scan in ${place} — tap Request Pickup when full to pool within 3 km.`}
+                      : placeHouseholds > 0
+                        ? `${placeHouseholds.toLocaleString()} home${placeHouseholds === 1 ? "" : "s"} joined in ${place} — scan for 8¢ and tap Request Pickup when full to pool within 3 km.`
+                        : `Be the first to scan in ${place} — tap Request Pickup when full to pool within 3 km.`}
               </p>
               <div className="mt-3">
                 <InviteActions url={shareUrl} message={shareMessage} compact />
