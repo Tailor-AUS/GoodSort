@@ -94,8 +94,25 @@ jobs:
           CFG_ACR_NAME: ${{ vars.AZURE_ACR_NAME }}
           CFG_ACR_LOGIN_SERVER: ${{ vars.AZURE_ACR_LOGIN_SERVER }}
         run: |
-          ACR_NAME="${CFG_ACR_NAME:-acrnyjfw2pdfsrie}"
-          ACR_LOGIN_SERVER="${CFG_ACR_LOGIN_SERVER:-${ACR_NAME}.azurecr.io}"
+          set -euo pipefail
+          if [ -n "$CFG_ACR_LOGIN_SERVER" ] && [ -n "$CFG_ACR_NAME" ]; then
+            DERIVED_NAME="${CFG_ACR_LOGIN_SERVER%%.*}"
+            if [ "$DERIVED_NAME" != "$CFG_ACR_NAME" ]; then
+              echo "::error title=ACR config mismatch::AZURE_ACR_NAME ($CFG_ACR_NAME) does not match AZURE_ACR_LOGIN_SERVER ($CFG_ACR_LOGIN_SERVER)."
+              exit 1
+            fi
+            ACR_NAME="$CFG_ACR_NAME"
+            ACR_LOGIN_SERVER="$CFG_ACR_LOGIN_SERVER"
+          elif [ -n "$CFG_ACR_LOGIN_SERVER" ]; then
+            ACR_LOGIN_SERVER="$CFG_ACR_LOGIN_SERVER"
+            ACR_NAME="${CFG_ACR_LOGIN_SERVER%%.*}"
+          elif [ -n "$CFG_ACR_NAME" ]; then
+            ACR_NAME="$CFG_ACR_NAME"
+            ACR_LOGIN_SERVER="${CFG_ACR_NAME}.azurecr.io"
+          else
+            ACR_NAME="acrnyjfw2pdfsrie"
+            ACR_LOGIN_SERVER="acrnyjfw2pdfsrie.azurecr.io"
+          fi
           echo "name=$ACR_NAME" >> "$GITHUB_OUTPUT"
           echo "login_server=$ACR_LOGIN_SERVER" >> "$GITHUB_OUTPUT"
 
