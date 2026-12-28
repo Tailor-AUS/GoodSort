@@ -37,11 +37,11 @@ const STAGES: Array<{
   },
   {
     idx: 2,
-    pill: "3. Kerb Run",
-    eyebrow: "Step 3 · 1,000-container suburb run",
-    headline: "1,000 / 1,000 cans · Driver dispatched",
-    detail: "Put tagged bags by your front gate — a local runner takes them to the depot.",
-    badge: "Zero depot queue",
+    pill: "3. Opt In",
+    eyebrow: "Step 3 · On-demand 3 km pickup",
+    headline: "Tap Request Pickup · Runner dispatched",
+    detail: "No weekly bin schedule — opted-in homes within 3 km pool automatically for a local Runner.",
+    badge: "No weekly bins",
     badgeTone: "bg-amber-400 text-slate-950",
     spotlightClass: "right-3 top-3",
   },
@@ -255,7 +255,7 @@ export function HeroKerbsideCard({ suburbName }: { suburbName?: string }) {
                 8¢ credit per container
               </p>
               <p className="text-[10px] font-semibold text-slate-600 mt-0.5 leading-none">
-                Scan indoors · bag out at 1,000 cans
+                Scan indoors · opt in when full
               </p>
             </div>
           </div>

@@ -8,7 +8,7 @@ import { SITE_URL, SOCIAL_IMAGE } from "@/app/seo";
 const PATH = "/guides/containers-for-change-brisbane";
 const TITLE = "Containers for Change in Brisbane";
 const DESCRIPTION =
-  "Eligible drink containers in Queensland are worth 10¢ at a refund point. Scan them at home with The Good Sort for an 8¢ sorting credit, and a driver trip starts when your suburb has enough containers.";
+  "Eligible drink containers in Queensland are worth 10¢ at a refund point. Scan them at home with The Good Sort for an 8¢ sorting credit, then opt in whenever your bags are full — nearby homes within 3 km pool automatically for a local Runner.";
 
 export const metadata: Metadata = {
   title: TITLE,
@@ -38,15 +38,15 @@ const faq = [
   },
   {
     q: "Can I start if nobody else in my suburb has scanned yet?",
-    a: "Yes. Scanning is open across Brisbane City Council suburbs today. A driver trip for your suburb starts when there are about 1,000 scanned containers, enough for one run. City-wide totals never unlock a trip.",
+    a: "Yes. Scanning is open across Brisbane City Council suburbs today. Tap Request Pickup whenever your bags are full — opted-in homes within 3 km pool automatically across suburb borders once the combined run crosses the $20 Runner minimum. City-wide totals never unlock a trip.",
   },
   {
     q: "Do I have to drive to a depot?",
-    a: "Not for the scan. You photograph the container at home, sort it into your own bags, and keep the 8¢ pending. Collection from the kerb happens when your suburb's volume run is on, not before.",
+    a: "No. You scan containers at home, sort them into your own bags, and tap Request Pickup whenever your bags are full — no weekly bin schedule. Once nearby opted-in homes within 3 km form a run, a local Runner collects your tagged bags from the kerb.",
   },
   {
     q: "Why do I scan containers at home instead of dropping off an unsorted bag?",
-    a: "Scanning does two things: it proves your suburb has reached the 1,000-container volume needed to dispatch a local driver, and it tracks your individual 8¢ household sorting credit against your tagged bags before depot verification.",
+    a: "Scanning does two things: it builds the 3 km local pickup pool that dispatches a Runner when homes opt in, and it tracks your individual 8¢ household sorting credit against your tagged bags before depot verification.",
   },
   {
     q: "How is The Good Sort different from a body-corporate or apartment bin-room bag collection?",
@@ -95,10 +95,10 @@ export default function ContainersForChangeBrisbanePage() {
         The 10¢ is real. The Saturday queue is why it goes unclaimed.
       </p>
       <p className="text-[16px] text-slate-700 leading-relaxed mb-8">
-        The Good Sort is the at-home version. Scan a container, earn an 8¢ sorting
-        credit, and sort it into your own bags. When your suburb has about{" "}
-        {LIVE_VOLUME_THRESHOLD.toLocaleString()} scanned containers — one driver
-        trip — bag out and we take them to a refund point.
+        The Good Sort is the at-home, on-demand version. Scan a container, earn an 8¢ sorting
+        credit, sort into your own bags, and tap Request Pickup whenever you&apos;re ready —
+        no weekly bin schedule. Nearby opted-in homes within 3 km pool automatically for a
+        local Runner (about {LIVE_VOLUME_THRESHOLD.toLocaleString()} cans fills a full run).
       </p>
 
       <Link
@@ -139,13 +139,15 @@ export default function ContainersForChangeBrisbanePage() {
       </p>
 
       <h2 className="text-xl font-display font-extrabold text-slate-900 mt-12 mb-3">
-        When a driver actually comes
+        When a Runner actually comes
       </h2>
       <p className="text-[15px] text-slate-600 leading-relaxed mb-4">
-        A volume run unlocks per suburb, at about {LIVE_VOLUME_THRESHOLD.toLocaleString()}{" "}
-        scanned containers. That is one van, not a standing weekly pickup, and
-        not a promise that someone is already booked. Until that count is
-        reached, keep the bags at home. City-wide totals never unlock a run.
+        There is no fixed weekly bin night. Tap Request Pickup in the app whenever your
+        sorted bags are full. Opted-in homes within 3 km pool across suburb borders and
+        auto-dispatch to local Runners as soon as combined payout crosses the $20 minimum
+        (with about {LIVE_VOLUME_THRESHOLD.toLocaleString()} containers forming a full
+        suburb run). Until a Runner claims your run, keep your bags indoors. City-wide
+        totals never unlock a run.
       </p>
       <p className="text-[15px] text-slate-600 leading-relaxed">
         Inner south is first: Moorooka, Annerley, and Tarragindi (4103/4105/4121) —
@@ -168,9 +170,14 @@ export default function ContainersForChangeBrisbanePage() {
           </li>
         ))}
       </ul>
-      <Link href="/brisbane" className="text-[13px] text-green-700 font-semibold">
-        Every Brisbane suburb
-      </Link>
+      <div className="flex flex-wrap items-center gap-4">
+        <Link href="/brisbane" className="text-[13px] text-green-700 font-semibold">
+          Every Brisbane suburb →
+        </Link>
+        <Link href="/runner/signup" className="text-[13px] text-slate-700 font-semibold hover:text-green-700">
+          Drive as a local Runner →
+        </Link>
+      </div>
 
       <h2 className="text-xl font-display font-extrabold text-slate-900 mt-12 mb-4">
         Questions
