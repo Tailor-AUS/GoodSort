@@ -209,7 +209,7 @@ export default function RunnerSignupPage() {
               <div className="w-14 h-14 rounded-2xl bg-emerald-400/25 border border-emerald-200/50 flex items-center justify-center mx-auto mb-3.5">
                 <Mail className="w-7 h-7 text-emerald-100" />
               </div>
-              <h1 className="text-2xl font-display font-extrabold text-white glass-text-shadow mb-1">Verify your driver email</h1>
+              <h1 className="text-2xl font-display font-extrabold text-white glass-text-shadow mb-1">Verify your Runner email</h1>
               <p className="text-white/80 text-[13px]">
                 Enter your email to activate your Runner profile ({vehicleType.toUpperCase()} · up to {capacityBags} bags).
               </p>
@@ -217,11 +217,11 @@ export default function RunnerSignupPage() {
             <form onSubmit={sendOtp} className="space-y-3">
               <input
                 id="runner-auth-email"
-                aria-label="Driver email address"
+                aria-label="Runner email address"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="driver@email.com"
+                placeholder="runner@email.com"
                 autoComplete="email"
                 autoFocus
                 className="w-full bg-white/95 border border-white/70 rounded-xl px-4 py-3.5 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/50 focus:border-emerald-400"
@@ -337,7 +337,7 @@ export default function RunnerSignupPage() {
           </div>
           <h1 className="text-2xl font-display font-extrabold text-white glass-text-shadow mb-1">Drive on demand</h1>
           <p className="text-[13px] text-white/85 leading-relaxed mb-4">
-            No fixed shifts or weekly bin schedules. Claim dense 3 km Brisbane pickup runs whenever you&apos;re free, scan QR bags from the kerb, and drop at a COEX depot. Target base payout is <strong>~3¢/container ($30 per 1,000-can run)</strong> — separate from the household 8¢ sorting credit.
+            No fixed shifts or weekly bin schedules. Claim dense 3 km Brisbane pickup runs whenever you&apos;re free, scan QR bags from the kerb, and drop at a COEX depot. <strong>$20 min run · 2¢–4¢/can</strong> — separate from the household 8¢ sorting credit.
           </p>
 
           {/* Live Brisbane Demand & Dynamic Surge Strip */}
@@ -402,7 +402,10 @@ export default function RunnerSignupPage() {
                     <div className="flex flex-wrap gap-1.5">
                       {topPools.map((p) => (
                         <span key={p.suburb} className="rounded-full bg-white/12 border border-white/20 px-2.5 py-0.5 text-[11px] text-white/90">
-                          {titleSuburb(p.suburb)} · ${(p.estimatedRunnerBountyCents / 100).toFixed(0)} est.
+                          {titleSuburb(p.suburb)}
+                          {p.estimatedRunnerBountyCents > 0
+                            ? ` · $${(p.estimatedRunnerBountyCents / 100).toFixed(0)} est.`
+                            : ` · ${p.pendingContainers.toLocaleString()} scanned`}
                         </span>
                       ))}
                     </div>

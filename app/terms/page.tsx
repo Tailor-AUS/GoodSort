@@ -30,17 +30,17 @@ export default function TermsPage() {
         <div className="rounded-[28px] liquid-glass-light p-6 sm:p-10 text-slate-900">
           <h1 className="text-3xl font-display font-extrabold text-slate-900 mb-6">Terms of Service</h1>
           <div className="prose prose-slate prose-sm">
-        <p className="text-slate-500 text-sm mb-6">Last updated: November 2026</p>
+        <p className="text-slate-500 text-sm mb-6">Last updated: December 2026</p>
 
         <h2 className="text-lg font-display font-bold text-slate-900 mt-8 mb-3">1. Service Description</h2>
         <p className="text-slate-600 text-sm mb-4">
           Tailor Intelligence Pty Ltd (ABN 13 688 827 572), trading as The Good Sort (&quot;The Good Sort&quot;, &quot;we&quot;, &quot;us&quot;)
-          operates a scan-first container sorting and kerbside collection service in Queensland.
+          operates a scan-first, on-demand container sorting and kerbside collection service in Queensland.
           You scan eligible cans and bottles for an 8¢ sorting credit, sort into four streams at home,
-          and invite neighbours to scan. When your suburb reaches enough scanned container volume for
-          one driver trip (about 1,000 containers), we unlock a volume run. We contact you when to
-          bag out sorted containers on the kerb. You authorise The Good Sort and its appointed runners
-          (&quot;Runners&quot;) to collect those bagged containers and return eligible items to approved
+          and tap Request Pickup whenever your bags are full — no weekly bin schedule. Opted-in homes
+          within 3 km pool automatically for a local Runner once the run reaches the minimum payout.
+          When a Runner claims your run, you authorise The Good Sort and its appointed runners
+          (&quot;Runners&quot;) to collect those tagged bags and return eligible items to approved
           recycling depots or refund points. The Good Sort is the entity that returns containers to
           Container Refund Points under the Queensland Container Refund Scheme (Containers for Change).
         </p>

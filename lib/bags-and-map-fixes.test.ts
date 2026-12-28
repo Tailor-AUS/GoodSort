@@ -44,5 +44,5 @@ test("/bags links bag creation strictly to actual scanned inventory instead of d
   assert.doesNotMatch(bagsSrc, /unbagged > 0 \? unbagged : 150/);
   assert.match(bagsSrc, /selectedUnbagged <= 0/);
   assert.match(bagsSrc, /max=\{Math\.max\(1, maxBagCount\)\}/);
-  assert.match(bagsSrc, /Bag tags link directly to your scanned inventory/);
+  assert.match(bagsSrc, /link inventory to a bag tag|scan containers first so every item clears cleanly at pickup/);
 });

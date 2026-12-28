@@ -126,7 +126,7 @@ export default function HouseholdPage() {
           <div className="mt-4 rounded-[26px] liquid-glass p-5 space-y-3">
             <p className="text-[14px] font-semibold text-white">{err}</p>
             <p className="text-[12px] text-white/80 leading-relaxed">
-              Add your home pickup address and payout details so we can count your 8¢ scans toward a 1,000-container suburb run and pay you when we collect.
+              Add your home pickup address and payout details so we can pool your 8¢ scans with nearby opted-in homes within 3 km and pay you when a local Runner collects.
             </p>
             <div className="flex flex-col gap-2 pt-1">
               <Link
@@ -193,7 +193,7 @@ export default function HouseholdPage() {
                 <p className="text-[13px] text-white">
                   Add your Brisbane street address on{" "}
                   <Link href="/onboard" className="font-semibold underline text-amber-100">onboarding</Link>{" "}
-                  so your scans count toward your suburb&apos;s {LIVE_VOLUME_THRESHOLD.toLocaleString()}-container volume run.
+                  so your bags can join the 3 km on-demand Runner pool.
                 </p>
               </div>
             )}

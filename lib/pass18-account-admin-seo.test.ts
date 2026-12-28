@@ -58,7 +58,8 @@ test("SEO metadata, structured data, and legal pages preserve 8¢ credit honesty
   const privacy = readFileSync(path.join(ROOT, "app/privacy/page.tsx"), "utf8");
   assert.match(privacy, /ABN 13 688 827 572/);
   assert.doesNotMatch(privacy, /61 674 493 498/);
-  assert.match(privacy, /East Asia/);
+  assert.match(privacy, /Australia East/);
+  assert.doesNotMatch(privacy, /East Asia/);
 
   const terms = readFileSync(path.join(ROOT, "app/terms/page.tsx"), "utf8");
   assert.doesNotMatch(terms, /61 674 493 498/);

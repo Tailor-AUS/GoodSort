@@ -158,11 +158,11 @@ test("the confirmed case still gives the instruction", () => {
   assert.match(card, /Bag out your sorted containers/, "a confirmed pickup must still explain bagging out sorted containers");
 });
 
-test("the qualifying copy on WaitlistHome and WaitlistCard still explains what unlocks a run", () => {
+test("the qualifying copy on WaitlistHome and WaitlistCard explains on-demand 3 km pooling", () => {
   const waitlistHome = code(join("app", "sort", "components", "waitlist-home.tsx"));
   const waitlistCard = code(join("app", "components", "shared", "waitlist-card.tsx"));
-  assert.match(waitlistHome, /more to unlock a run/);
-  assert.match(waitlistCard, /enough scanned containers|driver trip to the refund point/i);
+  assert.match(waitlistHome, /3 km/);
+  assert.match(waitlistCard, /Request Pickup|3 km/i);
 });
 
 test("/sort and /runner never trap an unauthenticated visitor on Loading...", () => {

@@ -139,8 +139,8 @@ export function AccountPanel({ user, open, onClose, onRefresh }: AccountPanelPro
         <div className="p-6 border-b border-slate-100">
           {waiting ? (
             <div className="grid grid-cols-3 gap-2">
-              <StatCard icon={Package} label="Scanned" value={(streetStats?.containers ?? 0).toLocaleString()} />
-              <StatCard icon={Gift} label="Still need" value={(streetStats?.needed ?? LIVE_VOLUME_THRESHOLD).toLocaleString()} />
+              <StatCard icon={Package} label="Suburb scans" value={(streetStats?.containers ?? 0).toLocaleString()} />
+              <StatCard icon={Gift} label="Your scans" value={user.totalContainers.toLocaleString()} />
               <StatCard icon={Users} label="Scanners" value={(streetStats?.households ?? 0).toString()} />
             </div>
           ) : (
@@ -162,7 +162,11 @@ export function AccountPanel({ user, open, onClose, onRefresh }: AccountPanelPro
 
         <div className="p-6">
           {waiting ? (
-            <p className="text-[13px] text-slate-500 mb-1">Scan for 8¢. Invite neighbours to scan — suburb volume unlocks a driver trip.</p>
+            <p className="text-[13px] text-slate-500 mb-1">
+              {householdMeta?.building
+                ? "Scan for 8¢. Common-area pickups are phase 2 — invite nearby houses to grow your 3 km pool."
+                : "Scan for 8¢. Tap Request Pickup when your bags are full — nearby opted-in homes within 3 km pool automatically for a local Runner."}
+            </p>
           ) : (
             <>
           <p className="text-[11px] text-slate-400 font-semibold uppercase tracking-[0.15em] mb-3">
@@ -368,11 +372,11 @@ function InviteFriends({
       <p className="text-[12px] text-green-700/70 mb-3">
         {effectiveBuilding
           ? (dayLive
-            ? "Suburb volume can run a driver trip. Common-area pickups are phase 2 — invite more houses to scan."
-            : `${waiting} house${waiting === 1 ? "" : "s"} scanning near ${titleSuburb(effectiveSuburb ?? "") || "your suburb"}. You do not count toward suburb volume. Invite a house to scan.`)
+            ? "On-demand Runner pickups are active nearby. Common-area pickups are phase 2 — invite more houses to scan."
+            : `${waiting} house${waiting === 1 ? "" : "s"} scanning near ${titleSuburb(effectiveSuburb ?? "") || "your suburb"}. Invite neighbours to grow your 3 km pickup pool.`)
           : (dayLive
-          ? "Enough scanned volume for a driver trip. Share so the first run is full."
-          : `${(containers ?? waiting).toLocaleString()} container${(containers ?? waiting) === 1 ? "" : "s"} scanned in ${titleSuburb(effectiveSuburb ?? "") || "your suburb"}. ${needed.toLocaleString()} more for a driver trip. Every neighbour who scans gets your suburb collected sooner.`)}
+          ? "Local Runner runs are ready nearby. Share so more neighbours opt in when bags are full."
+          : `${(containers ?? waiting).toLocaleString()} container${(containers ?? waiting) === 1 ? "" : "s"} scanned in ${titleSuburb(effectiveSuburb ?? "") || "your suburb"}. Every neighbour who opts in within 3 km gets your Runner dispatched faster.`)}
       </p>
       {(effectiveBuilding || canonicalSuburb(effectiveSuburb) !== null) && (
         <InviteActions url={inviteUrl} message={message} compact />

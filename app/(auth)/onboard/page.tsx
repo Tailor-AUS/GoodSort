@@ -611,7 +611,7 @@ export default function OnboardPage() {
               const v = e.target.value;
               setName(v);
               if (!accountNameTouched) setAccountName(v);
-            }} placeholder="e.g. Sarah"
+            }} placeholder="Your first name"
               className="w-full bg-white/95 border border-white/70 rounded-xl px-4 py-3.5 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/50 focus:border-emerald-400" />
           </div>
         )}
@@ -755,7 +755,7 @@ export default function OnboardPage() {
     const inviteUrl = streetInviteUrl({ suburb: place, profileId: readStoredProfileId() });
     return (
     <Shell icon={Check} title="You're on the building list" sub="We'll email you when we launch common-area pickups. Invite houses on your street to scan — their volume unlocks a run first.">
-      <p className="text-[13px] text-white/80 mb-4">Body-corporate bins are phase 2. A neighbour scanning in a house still builds suburb volume toward a driver trip.</p>
+      <p className="text-[13px] text-white/80 mb-4">Body-corporate bins are phase 2. Houses nearby that scan and opt in still pool within 3 km for a local Runner.</p>
       <div className="mb-4">
         <InviteActions url={inviteUrl} message={inviteMessage(inviteUrl, place)} />
       </div>
