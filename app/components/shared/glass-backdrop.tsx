@@ -13,13 +13,13 @@ export function GlassBackdrop({ printHidden = false }: { printHidden?: boolean }
       <img
         src="/images/brisbane-veranda-glass.webp"
         alt=""
-        className="h-full w-full object-cover object-center scale-[1.03] brightness-[1.14] saturate-[1.08]"
+        className="h-full w-full object-cover object-center scale-[1.03] brightness-[1.04] saturate-[1.08]"
       />
       <div
         className="absolute inset-0"
         style={{
           background:
-            "linear-gradient(180deg, rgba(12,32,42,0.16) 0%, rgba(16,36,40,0.12) 45%, rgba(8,24,26,0.34) 100%)",
+            "linear-gradient(180deg, rgba(8,22,32,0.24) 0%, rgba(10,26,34,0.22) 45%, rgba(6,18,22,0.44) 100%)",
         }}
       />
     </div>

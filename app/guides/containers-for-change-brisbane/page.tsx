@@ -121,7 +121,7 @@ export default function ContainersForChangeBrisbanePage() {
       <p className="text-[15px] text-slate-600 leading-relaxed">
         That scheme refund is paid at an approved refund point when containers
         are presented. Your 8¢ on The Good Sort is a private sorting credit —
-        pending until a volume run is collected and the containers are verified
+        pending until an on-demand pickup run is collected and the containers are verified
         at the depot. This site is not an approved refund point.
       </p>
 

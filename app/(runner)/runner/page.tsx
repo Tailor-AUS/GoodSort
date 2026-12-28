@@ -312,7 +312,7 @@ export default function RunnerApp() {
               Become a Suburb Runner
             </h1>
             <p className="text-[13px] text-white/85 leading-relaxed mb-6">
-              Add your vehicle details first to claim on-demand 3 km pickup runs, scan kerbside QR bag tags, and earn driver bounties.
+              Add your vehicle details first to claim on-demand 3 km pickup runs, scan kerbside QR bag tags, and earn Runner payouts.
             </p>
             <Link
               href="/runner/signup"

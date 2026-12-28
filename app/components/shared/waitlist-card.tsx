@@ -35,44 +35,34 @@ export function WaitlistCard({ suburb, households, needed, live, binStatus, dayN
 
   let title = building ? `Building list in ${place}` : `Keep scanning in ${place}`;
   let body = building
-    ? `${volume} container${volume === 1 ? "" : "s"} scanned on the street so far. You do not count toward suburb volume. Invite a house to scan.`
-    : `${volume}/${LIVE_VOLUME_THRESHOLD} containers in ${place}. ${needed} more and we run a driver trip to the refund point. Invite neighbours to scan.`;
+    ? `${volume.toLocaleString()} container${volume === 1 ? "" : "s"} scanned on the street so far. Invite nearby homes to scan and opt in.`
+    : `${volume.toLocaleString()} container${volume === 1 ? "" : "s"} scanned in ${place}. Tap Request Pickup when your bags are full — nearby opted-in homes within 3 km pool automatically for a local Runner.`;
   if (noSuburb) {
     title = "We do not know your suburb yet";
-    body = "Your scans are safe, but they are not building toward a run until we know where to collect. Add your suburb to start counting.";
+    body = "Your scans are safe, but they cannot join a 3 km pickup pool until we know where to collect. Add your suburb to get started.";
   } else if (arriving) {
     title = `${place} is collecting`;
     body = "Bag out your sorted containers when we collect. We take them to a refund point or depot.";
   } else if (ordered) {
-    title = `${place} unlocked — volume run is on`;
-    body = "We'll tell you when to bag out. Invite neighbours to scan so the first trip is full.";
+    title = `${place} pickup run is active`;
+    body = "We'll tell you when to put your tagged bags on the kerb. Invite neighbours so more local runs stay fast.";
   } else if (live) {
-    title = `${place} has enough volume`;
-    body = `We've hit about ${LIVE_VOLUME_THRESHOLD} scanned containers — enough for one driver trip. We'll tell you when to bag out.`;
+    title = `${place} · ready for on-demand pickup`;
+    body = "Nearby homes can pool together right now. Tap Request Pickup whenever your tagged bags are ready.";
   }
-
-  const pct = Math.min(100, Math.round((volume / LIVE_VOLUME_THRESHOLD) * 100));
 
   return (
     <div className="rounded-[24px] liquid-glass px-4 py-4 mb-3 text-white">
       <div className="flex items-center justify-between gap-2 mb-1">
-        <p className="text-[11px] uppercase tracking-wider text-emerald-200 font-bold">Suburb</p>
+        <p className="text-[11px] uppercase tracking-wider text-emerald-200 font-bold">3 km Pool</p>
         {!noSuburb && (
           <span className="rounded-full bg-white/15 border border-white/25 px-2.5 py-0.5 text-[11px] font-bold text-white tabular-nums">
-            {live ? "Ready" : `${volume.toLocaleString()} / ${LIVE_VOLUME_THRESHOLD.toLocaleString()}`}
+            {live ? "Ready" : `${volume.toLocaleString()} scanned`}
           </span>
         )}
       </div>
       <p className="text-[16px] font-display font-extrabold text-white glass-text-shadow">{title}</p>
       <p className="text-[12px] text-white/85 leading-relaxed mt-1">{body}</p>
-      {!noSuburb && (
-        <div className="h-1.5 rounded-full bg-black/25 overflow-hidden mt-3">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-300 transition-all"
-            style={{ width: `${Math.max(pct, volume > 0 ? 4 : 2)}%` }}
-          />
-        </div>
-      )}
       {noSuburb && (
         <a href="/onboard" className="mt-2.5 inline-block text-[12px] font-bold text-emerald-200 hover:text-white underline">
           Add your suburb →

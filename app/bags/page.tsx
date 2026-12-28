@@ -160,20 +160,22 @@ export default function SortedBagsPage() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <Link
-              href="/scan"
-              className="inline-flex items-center justify-center min-h-[40px] px-3.5 py-2 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs whitespace-nowrap shadow-sm"
-            >
-              + Scan
-            </Link>
-            {(data?.bags.length ?? 0) > 0 && (
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-full bg-white/95 hover:bg-white text-slate-950 font-bold text-xs whitespace-nowrap shadow-sm"
-              >
-                <Printer size={14} /> Print Tags
-              </button>
+            {signedIn && (data?.bags.length ?? 0) > 0 && (
+              <>
+                <Link
+                  href="/scan"
+                  className="inline-flex items-center justify-center min-h-[40px] px-3.5 py-2 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs whitespace-nowrap shadow-sm"
+                >
+                  + Scan
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-full bg-white/95 hover:bg-white text-slate-950 font-bold text-xs whitespace-nowrap shadow-sm"
+                >
+                  <Printer size={14} /> Print Tags
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -215,8 +217,8 @@ export default function SortedBagsPage() {
               <Home size={20} className="text-amber-200 shrink-0 mt-0.5" />
               <div>
                 <p className="font-bold text-sm text-white">Add your home address first</p>
-                <p className="text-xs text-white/85 mt-0.5">
-                  Bag tags link to your house so the driver knows whose account to credit at the kerb.
+                <p className="text-xs text-white/90 mt-0.5 glass-text-shadow">
+                  Bag tags link to your house so your local Runner knows whose account to credit at the kerb.
                 </p>
               </div>
             </div>
@@ -235,12 +237,6 @@ export default function SortedBagsPage() {
             <h2 className="font-display font-extrabold text-lg text-white glass-text-shadow">
               Tag a full bag at home
             </h2>
-            <Link
-              href="/scan"
-              className="inline-flex items-center min-h-[40px] rounded-full bg-white/95 hover:bg-white px-3.5 py-1.5 text-xs font-extrabold text-slate-950 shadow-sm whitespace-nowrap shrink-0"
-            >
-              + Scan a container
-            </Link>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -279,22 +275,11 @@ export default function SortedBagsPage() {
           </div>
 
           {!loading && selectedUnbagged === 0 ? (
-            <div className="rounded-2xl liquid-glass-subtle p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-bold text-white">
-                  No scanned {BAG_STREAMS[selectedStream].label.toLowerCase()} ready to bag yet
-                </p>
-                <p className="text-[11px] text-white/75 mt-0.5">
-                  Bag tags link directly to your scanned inventory so every container clears cleanly at pickup.
-                </p>
-              </div>
-              <Link
-                href="/scan"
-                className="inline-flex items-center justify-center rounded-full bg-emerald-500 hover:bg-emerald-400 px-4 py-2.5 text-xs font-bold text-slate-950 whitespace-nowrap"
-              >
-                + Scan {BAG_STREAMS[selectedStream].shortLabel}
-              </Link>
-            </div>
+            <p className="text-xs text-white/90 text-center glass-text-shadow pt-1">
+              {!signedIn
+                ? `Scan ${BAG_STREAMS[selectedStream].label.toLowerCase()} or sign in above to link inventory to a bag tag.`
+                : `No scanned ${BAG_STREAMS[selectedStream].label.toLowerCase()} ready to bag yet — scan containers first so every item clears cleanly at pickup.`}
+            </p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div>
@@ -368,22 +353,31 @@ export default function SortedBagsPage() {
             </p>
           )}
 
-          <button
-            type="button"
-            disabled={creating || loading || !signedIn || !data || !data.hasHousehold || selectedUnbagged <= 0}
-            onClick={handleCreateBag}
-            className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 disabled:opacity-50 text-white font-display font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-green-600/20 transition-all"
-          >
-            <Plus size={18} />
-            {creating
-              ? "Creating tag..."
-              : selectedUnbagged > 0
-                ? `Create ${BAG_STREAMS[selectedStream].shortLabel} Bag Tag (${effectiveBagCount} scanned)`
-                : `Scan ${BAG_STREAMS[selectedStream].shortLabel} containers first`}
-          </button>
+          {!loading && signedIn && selectedUnbagged === 0 ? (
+            <Link
+              href="/scan"
+              className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-white font-display font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/25 transition-all"
+            >
+              Scan {BAG_STREAMS[selectedStream].shortLabel} containers to create a tag →
+            </Link>
+          ) : !loading && !signedIn && selectedUnbagged === 0 ? null : (
+            <button
+              type="button"
+              disabled={creating || loading || !signedIn || !data || !data.hasHousehold || selectedUnbagged <= 0}
+              onClick={handleCreateBag}
+              className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 disabled:opacity-50 text-white font-display font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-green-600/20 transition-all"
+            >
+              <Plus size={18} />
+              {creating
+                ? "Creating tag..."
+                : selectedUnbagged > 0
+                  ? `Create ${BAG_STREAMS[selectedStream].shortLabel} Bag Tag (${effectiveBagCount} scanned)`
+                  : `Scan ${BAG_STREAMS[selectedStream].shortLabel} containers first`}
+            </button>
+          )}
 
-          <p className="text-[11px] text-white/75 text-center">
-            No printer? Write the short <strong className="text-white">GSB-...</strong> code on masking tape with a marker — our driver can scan the QR or enter the code at your kerb.
+          <p className="text-[11px] text-white/90 text-center glass-text-shadow">
+            No printer? Write the short <strong className="text-white">GSB-...</strong> code on masking tape with a marker — your local Runner can scan the QR or enter the code at your kerb.
           </p>
         </section>
 
@@ -401,8 +395,10 @@ export default function SortedBagsPage() {
             <div className="print:hidden rounded-[24px] liquid-glass p-8 text-center">
               <QrCode size={36} className="text-white/50 mx-auto mb-2" />
               <p className="font-bold text-sm text-white">No tagged bags yet</p>
-              <p className="text-xs text-white/75 mt-1">
-                Pick one of the 4 bags above when a bag at home is full.
+              <p className="text-xs text-white/90 mt-1 glass-text-shadow">
+                {signedIn
+                  ? "Pick one of the 4 bags above when a bag at home is full."
+                  : "Sign in to view and print your household QR bag tags."}
               </p>
             </div>
           ) : (

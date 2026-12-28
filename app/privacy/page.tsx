@@ -30,7 +30,7 @@ export default function PrivacyPage() {
         <div className="rounded-[28px] liquid-glass-light p-6 sm:p-10 text-slate-900">
           <h1 className="text-3xl font-display font-extrabold text-slate-900 mb-6">Privacy Policy</h1>
           <div className="prose prose-slate prose-sm">
-        <p className="text-slate-500 text-sm mb-6">Last updated: November 2026</p>
+        <p className="text-slate-500 text-sm mb-6">Last updated: December 2026</p>
 
         <h2 className="text-lg font-display font-bold text-slate-900 mt-8 mb-3">1. Information We Collect</h2>
         <p className="text-slate-600 text-sm mb-4">
@@ -51,20 +51,19 @@ export default function PrivacyPage() {
 
         <h2 className="text-lg font-display font-bold text-slate-900 mt-8 mb-3">2. How We Use Your Information</h2>
         <p className="text-slate-600 text-sm mb-4">
-          We use your information to track suburb container volume toward collection runs (about 1,000
-          scanned containers), coordinate kerbside pickup of QR-tagged home bags, verify depot counts,
-          process sorting credits and PayID/bank payouts, and improve the service. We share your pickup
-          address and bag counts with appointed runners only when a collection run is active for your
-          suburb. We never share your PayID or bank account details with runners, and we do not sell
-          your personal information.
+          We use your information to pool on-demand pickup requests from opted-in homes within 3 km,
+          coordinate kerbside pickup of QR-tagged home bags, verify depot counts, process sorting
+          credits and PayID/bank payouts, and improve the service. We share your pickup address and
+          bag counts with appointed local Runners only when you opt in and a run is active. We never
+          share your PayID or bank account details with Runners, and we do not sell your personal
+          information.
         </p>
 
         <h2 className="text-lg font-display font-bold text-slate-900 mt-8 mb-3">3. Data Storage</h2>
         <p className="text-slate-600 text-sm mb-4">
           Account, waitlist, and collection data are stored on Microsoft Azure (Azure SQL and related
-          services). The live API currently runs in Azure East Asia. That is not an Australian region.
-          We intend to host in Australia and will update this policy when that move is complete.
-          Traffic is encrypted in transit.
+          services) in Australia East (Sydney), served via <code>api.thegoodsort.org</code>. Traffic
+          is encrypted in transit.
         </p>
 
         <h2 className="text-lg font-display font-bold text-slate-900 mt-8 mb-3">4. Your Rights</h2>
@@ -79,8 +78,9 @@ export default function PrivacyPage() {
 
         <h2 className="text-lg font-display font-bold text-slate-900 mt-8 mb-3">5. Photo Scanning</h2>
         <p className="text-slate-600 text-sm mb-4">
-          When you photograph containers, the image uploads via our API (currently hosted in Azure
-          East Asia) and is classified primarily by Tailor Vision (<code>api.tailor.au</code>), with our Australian
+          When you photograph containers, the image uploads via our Australian API
+          (<code>api.thegoodsort.org</code>, hosted in Azure Australia East) and is classified in-region
+          primarily by SOVRGN / Tailor Vision (<code>api.sovrgn.ai</code>), with our Australian
           Azure OpenAI service (Australia East) as fallback. <strong>We do not keep your photo.</strong> We keep a short
           mathematical fingerprint of it so the same photo cannot be claimed twice,
           and — for deposits at one of our bins — the location where the scan was made,

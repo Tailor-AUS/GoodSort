@@ -445,7 +445,7 @@ export function PostScanSetup({
 
     if (wantAddress) {
       if (trimmedName.length < 2) {
-        setError("Enter your name so our driver knows whose bags to collect.");
+        setError("Enter your name so your local Runner knows whose bags to collect.");
         return;
       }
       if (!address.trim()) {

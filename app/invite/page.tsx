@@ -122,7 +122,7 @@ export default function InvitePage() {
               Invite neighbours, unlock your suburb
             </h1>
             <p className="text-[14px] text-white/90 leading-relaxed mb-5">
-              1,000 scanned containers across your Brisbane suburb unlocks a local kerbside pickup run. Share your personal link to earn <strong>+100 Good Sort Points</strong> when a neighbour joins plus <strong>+1 point</strong> on every container they sort.
+              Opted-in homes within 3 km pool automatically for a local Runner whenever bags are full — no weekly bin schedule. Share your personal link to earn <strong>+100 Good Sort Points</strong> when a neighbour joins plus <strong>+1 point</strong> on every container they sort.
             </p>
             <Link
               href="/login?next=/invite"
@@ -172,11 +172,11 @@ export default function InvitePage() {
               ? "Your personal referral link is ready. Share it with Brisbane neighbours to earn +100 Good Sort Points when they join plus +1 point on every container they sort."
               : building
               ? (dayLive
-                ? "Street volume has hit a driver trip. Common-area pickups are still phase 2. Invite more houses to scan so the first trip is full."
-                : `${waiting} house${waiting === 1 ? "" : "s"} scanning near ${suburb ? titleSuburb(suburb) : "your suburb"}. You do not count toward suburb volume.`)
+                ? "On-demand Runner runs are ready nearby. Common-area pickups are still phase 2. Invite more houses to grow your 3 km pool."
+                : `${waiting} house${waiting === 1 ? "" : "s"} scanning near ${suburb ? titleSuburb(suburb) : "your suburb"}. Invite nearby homes to opt in when bags are full.`)
               : (dayLive
-              ? "Enough scanned containers for a driver trip. We'll tell you when to bag out. Invite neighbours to scan so the first run is full."
-              : `${cluster.containers} container${cluster.containers === 1 ? "" : "s"} toward a volume run in ${suburb ? titleSuburb(suburb) : "your suburb"}. ${needed} more and we run to the refund point.`)}
+              ? "Local Runner runs are ready nearby. Tap Request Pickup when your bags are full and invite neighbours to pool pickups."
+              : `${cluster.containers} container${cluster.containers === 1 ? "" : "s"} scanned in ${suburb ? titleSuburb(suburb) : "your suburb"}. Opted-in homes within 3 km pool automatically for a local Runner.`)}
           </p>
           <div className="mb-3">
             <InviteActions url={inviteUrl} message={message} />

@@ -98,7 +98,9 @@ describe("Revision R1 — TGS Breaker Hardening (F-01..F-16)", () => {
 
     const privacy = read("app/privacy/page.tsx");
     assert.match(privacy, /Tailor Vision/);
-    assert.match(privacy, /East Asia/);
+    assert.match(privacy, /api\.sovrgn\.ai/);
+    assert.match(privacy, /Australia East/);
+    assert.doesNotMatch(privacy, /East Asia/);
     assert.match(privacy, /fonts\.googleapis\.com/);
 
     assert.equal(sanitizeNextPath("/admin/waitlist"), "/admin/waitlist");

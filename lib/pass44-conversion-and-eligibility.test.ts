@@ -306,9 +306,9 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
 
     const runnerSignup = read("app/(runner)/runner/signup/page.tsx");
     assert.match(runnerSignup, /vehicleType === "car" \|\| vehicleType === "ute"/);
-    assert.match(runnerSignup, /~3¢\/container/);
+    assert.match(runnerSignup, /\$20 min run · 2¢–4¢\/can/);
 
     const bags = read("app/bags/page.tsx");
-    assert.match(bags, /bg-white\/95 hover:bg-white px-3\.5 py-1\.5 text-xs font-extrabold text-slate-950/);
+    assert.match(bags, /containers to create a tag →/);
   });
 });

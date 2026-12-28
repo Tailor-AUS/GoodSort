@@ -254,9 +254,7 @@ export default function MarketplacePage() {
                     <strong className="text-emerald-700 font-semibold">
                       {selectedCentroid.vagueCountLabel}
                     </strong>
-                    {typeof selectedCentroid.progressPct === "number"
-                      ? ` · ${selectedCentroid.progressPct}% of ${LIVE_VOLUME_THRESHOLD.toLocaleString()}-can run`
-                      : ""}
+                    {" · 3 km on-demand Runner pool"}
                   </p>
                 </div>
                 <button
@@ -322,8 +320,7 @@ export default function MarketplacePage() {
 
               {showInfo && (
                 <p className="mb-3 rounded-2xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 text-[11px] text-slate-600 leading-relaxed">
-                  Suburb totals are approximate inside a ~1 km radius so home addresses stay private. About{" "}
-                  {LIVE_VOLUME_THRESHOLD.toLocaleString()} containers unlocks a local driver run. Private sorting credit — not a Containers for Change refund point.
+                  Suburb totals are approximate inside a ~1 km radius so home addresses stay private. Opted-in homes within 3 km pool automatically for a local Runner run once the minimum payout is reached. Private sorting credit — not a Containers for Change refund point.
                 </p>
               )}
 
@@ -398,7 +395,7 @@ export default function MarketplacePage() {
                     >
                       <span className="inline-flex items-center gap-2">
                         <Truck className="w-4 h-4 text-slate-500" />
-                        {isRunner ? "Open Driver Console" : "Drive local pickup runs"}
+                        {isRunner ? "Open Runner Console" : "Drive local pickup runs"}
                       </span>
                       <ChevronRight className="w-4 h-4 text-slate-400" />
                     </Link>
