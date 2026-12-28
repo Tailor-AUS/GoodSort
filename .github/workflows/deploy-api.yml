@@ -88,34 +88,6 @@ jobs:
         id: meta
         run: echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
-      - name: Resolve ACR target
-        id: acr_cfg
-        env:
-          CFG_ACR_NAME: ${{ vars.AZURE_ACR_NAME }}
-          CFG_ACR_LOGIN_SERVER: ${{ vars.AZURE_ACR_LOGIN_SERVER }}
-        run: |
-          set -euo pipefail
-          if [ -n "$CFG_ACR_LOGIN_SERVER" ] && [ -n "$CFG_ACR_NAME" ]; then
-            DERIVED_NAME="${CFG_ACR_LOGIN_SERVER%%.*}"
-            if [ "$DERIVED_NAME" != "$CFG_ACR_NAME" ]; then
-              echo "::error title=ACR config mismatch::AZURE_ACR_NAME ($CFG_ACR_NAME) does not match AZURE_ACR_LOGIN_SERVER ($CFG_ACR_LOGIN_SERVER)."
-              exit 1
-            fi
-            ACR_NAME="$CFG_ACR_NAME"
-            ACR_LOGIN_SERVER="$CFG_ACR_LOGIN_SERVER"
-          elif [ -n "$CFG_ACR_LOGIN_SERVER" ]; then
-            ACR_LOGIN_SERVER="$CFG_ACR_LOGIN_SERVER"
-            ACR_NAME="${CFG_ACR_LOGIN_SERVER%%.*}"
-          elif [ -n "$CFG_ACR_NAME" ]; then
-            ACR_NAME="$CFG_ACR_NAME"
-            ACR_LOGIN_SERVER="${CFG_ACR_NAME}.azurecr.io"
-          else
-            ACR_NAME="acrnyjfw2pdfsrie"
-            ACR_LOGIN_SERVER="acrnyjfw2pdfsrie.azurecr.io"
-          fi
-          echo "name=$ACR_NAME" >> "$GITHUB_OUTPUT"
-          echo "login_server=$ACR_LOGIN_SERVER" >> "$GITHUB_OUTPUT"
-
       - name: Login to Azure
         uses: azure/login@v2
         with:
@@ -126,24 +98,32 @@ jobs:
 
       # Exchange Azure login for a short-lived ACR token on the host runner so
       # docker/login-action and docker/build-push-action share the same daemon.
+      # Resolve loginServer directly from Azure so hashed ACR hostnames match.
       - name: Get ACR push token
         id: acr
         env:
-          ACR_NAME: ${{ steps.acr_cfg.outputs.name }}
+          CFG_ACR_NAME: ${{ vars.AZURE_ACR_NAME }}
         run: |
           set -euo pipefail
+          ACR_NAME="${CFG_ACR_NAME:-acrnyjfw2pdfsrie}"
+          LOGIN_SERVER=$(az acr show --name "$ACR_NAME" --query loginServer -o tsv | tr -d '\r')
+          if [ -z "$LOGIN_SERVER" ]; then
+            echo "::error title=ACR lookup failed::Could not resolve loginServer for $ACR_NAME."
+            exit 1
+          fi
           TOKEN=$(az acr login --name "$ACR_NAME" --expose-token --query accessToken -o tsv | tr -d '\r')
           if [ -z "$TOKEN" ]; then
             echo "::error title=ACR token exchange failed::Could not obtain ACR push token for $ACR_NAME."
             exit 1
           fi
           echo "::add-mask::$TOKEN"
+          echo "login_server=$LOGIN_SERVER" >> "$GITHUB_OUTPUT"
           echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
 
       - name: Log in to ACR
         uses: docker/login-action@v3
         with:
-          registry: ${{ steps.acr_cfg.outputs.login_server }}
+          registry: ${{ steps.acr.outputs.login_server }}
           username: 00000000-0000-0000-0000-000000000000
           password: ${{ steps.acr.outputs.token }}
 
@@ -153,7 +133,7 @@ jobs:
           context: .
           file: Dockerfile
           push: true
-          tags: ${{ steps.acr_cfg.outputs.login_server }}/api:${{ github.sha }}
+          tags: ${{ steps.acr.outputs.login_server }}/api:${{ github.sha }}
           build-args: |
             GIT_SHA=${{ github.sha }}
             BUILD_TIME=${{ steps.meta.outputs.build_time }}
@@ -168,7 +148,7 @@ jobs:
       - name: Run gated EF migrations and deploy to Container Apps
         uses: azure/cli@v2
         env:
-          ACR_LOGIN_SERVER: ${{ steps.acr_cfg.outputs.login_server }}
+          ACR_LOGIN_SERVER: ${{ steps.acr.outputs.login_server }}
         with:
           inlineScript: |
             set -euo pipefail
