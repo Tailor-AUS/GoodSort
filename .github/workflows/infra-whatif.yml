@@ -1,0 +1,107 @@
+name: Infra What-If (Read-Only)
+
+# Manual read-only preview for infra/main.bicep.
+# Never runs on push/PR and never executes `az deployment group create`.
+on:
+  workflow_dispatch:
+    inputs:
+      resource_group:
+        description: 'Target resource group to preview against'
+        required: false
+        type: string
+        default: 'rg-goodsort-au-prod'
+      location:
+        description: 'Primary Azure region'
+        required: false
+        type: choice
+        options:
+          - australiaeast
+          - australiasoutheast
+        default: 'australiaeast'
+      environment:
+        description: 'Environment name'
+        required: false
+        type: choice
+        options:
+          - prod
+          - staging
+          - dev
+        default: 'prod'
+      deploy_sql:
+        description: 'Include Azure SQL module (false when reusing goodsort-prod-sql)'
+        required: false
+        type: boolean
+        default: false
+      deploy_openai:
+        description: 'Include Azure OpenAI module (false when reusing oai-goodsort-prod)'
+        required: false
+        type: boolean
+        default: false
+      deploy_acs:
+        description: 'Include ACS module (false when reusing goodsort-comm)'
+        required: false
+        type: boolean
+        default: false
+      deploy_swa:
+        description: 'Include Static Web App module (false until DNS cutover)'
+        required: false
+        type: boolean
+        default: false
+      deploy_role_assignments:
+        description: 'Include RBAC role assignments (requires Owner / User Access Admin)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  what-if:
+    runs-on: ubuntu-latest
+    name: Bicep Build, Lint, and What-If
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and lint Bicep
+        run: |
+          set -euo pipefail
+          az bicep version || az bicep install
+          az bicep build --file infra/main.bicep --outfile /tmp/goodsort-main.json
+          az bicep lint --file infra/main.bicep
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Run read-only what-if
+        uses: azure/cli@v2
+        env:
+          TARGET_RG: ${{ inputs.resource_group }}
+          TARGET_LOCATION: ${{ inputs.location }}
+          TARGET_ENV: ${{ inputs.environment }}
+          DEPLOY_SQL: ${{ inputs.deploy_sql }}
+          DEPLOY_OPENAI: ${{ inputs.deploy_openai }}
+          DEPLOY_ACS: ${{ inputs.deploy_acs }}
+          DEPLOY_SWA: ${{ inputs.deploy_swa }}
+          DEPLOY_RBAC: ${{ inputs.deploy_role_assignments }}
+        with:
+          inlineScript: |
+            set -euo pipefail
+            if [ "$(az group exists --name "$TARGET_RG")" != "true" ]; then
+              echo "::notice title=Resource group not created yet::Resource group '$TARGET_RG' does not exist yet. Bicep build and lint passed offline; create '$TARGET_RG' in '$TARGET_LOCATION' before running live what-if."
+              exit 0
+            fi
+
+            az deployment group what-if \
+              --resource-group "$TARGET_RG" \
+              --template-file infra/main.bicep \
+              --parameters \
+                environmentName="$TARGET_ENV" \
+                location="$TARGET_LOCATION" \
+                deploySql="$DEPLOY_SQL" \
+                deployOpenAi="$DEPLOY_OPENAI" \
+                deployAcs="$DEPLOY_ACS" \
+                deploySwa="$DEPLOY_SWA" \
+                deployRoleAssignments="$DEPLOY_RBAC"

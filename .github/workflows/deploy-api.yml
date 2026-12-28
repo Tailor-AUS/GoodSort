@@ -9,9 +9,22 @@ on:
       # trigger a deploy. Without this, a base-image bump or a runtime CVE patch
       # merges green and never ships.
       - 'Dockerfile'
+      - '.dockerignore'
       - '.github/workflows/deploy-api.yml'
-      - 'scripts/ensure-openai-provisioned.sh'
       - 'scripts/check-secretref-hygiene.sh'
+      - 'scripts/ensure-acs-domain-linked.sh'
+      - 'scripts/verify-sql-concurrency-trx.py'
+  workflow_dispatch:
+    inputs:
+      provision_openai:
+        description: 'Run scripts/ensure-openai-provisioned.sh during this deploy'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-api-main
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -52,53 +65,77 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 9.0.x
+          cache: true
+          cache-dependency-path: 'src/**/*.csproj'
 
+      - name: Build test suite
+        run: dotnet build src/GoodSort.Api.Tests/GoodSort.Api.Tests.csproj -c Release --nologo
+
+      # Single-pass test run emitting TRX so the concurrency guard below verifies
+      # the exact same execution without paying for a second dotnet test pass.
       - name: Test density invariants
-        run: dotnet test src/GoodSort.Api.Tests/GoodSort.Api.Tests.csproj -c Release --nologo
-        env:
-          GOODSORT_TEST_SQL: "Server=localhost,1433;User Id=sa;Password=GoodSortCI!2026;TrustServerCertificate=True;"
-
-      # Without this, the step above passes while the twelve tests that check
-      # for double-spends silently skip. That is not hypothetical: run
-      # 33360405276 deliberately restored the pre-fix cash-out race, and the
-      # ONLY tests that failed were these. On this workflow, which had no SQL
-      # service, that commit would have gone green and shipped the double-spend.
-      - name: Concurrency tests must have actually run before we ship
         run: |
-          set +e
-          dotnet test src/GoodSort.Api.Tests/GoodSort.Api.Tests.csproj -c Release --nologo             --filter "FullyQualifiedName~SqlConcurrencyTests"             --logger "console;verbosity=normal" > sql-tests.txt 2>&1
-          code=$?
-          set -e
-          cat sql-tests.txt
-
-          if grep -q "Skipped GoodSort.Api.Tests.SqlConcurrencyTests" sql-tests.txt; then
-            echo "::error title=Concurrency tests skipped::SqlConcurrencyTests did not run, so nothing verified the money-path races. Refusing to deploy."
-            exit 1
-          fi
-
-          if ! grep -qE "Total tests: [1-9]" sql-tests.txt; then
-            echo "::error title=Concurrency tests did not execute::No tests were discovered, so nothing verified the money-path races. Refusing to deploy."
-            exit 1
-          fi
-
-          exit $code
+          rm -f src/GoodSort.Api.Tests/TestResults/test-results.trx
+          dotnet test src/GoodSort.Api.Tests/GoodSort.Api.Tests.csproj -c Release --no-build --nologo \
+            --logger "trx;LogFileName=test-results.trx"
         env:
           GOODSORT_TEST_SQL: "Server=localhost,1433;User Id=sa;Password=GoodSortCI!2026;TrustServerCertificate=True;"
 
-      - name: Build
-        run: dotnet publish src/GoodSort.Api/GoodSort.Api.csproj -c Release -o publish
+      - name: Concurrency tests must have actually run before we ship
+        run: python3 scripts/verify-sql-concurrency-trx.py src/GoodSort.Api.Tests/TestResults/test-results.trx
+
+      - name: Stamp build metadata
+        id: meta
+        run: echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       - name: Login to Azure
         uses: azure/login@v2
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Exchange Azure login for a short-lived ACR token on the host runner so
+      # docker/login-action and docker/build-push-action share the same daemon.
+      - name: Get ACR push token
+        id: acr
+        run: |
+          set -euo pipefail
+          TOKEN=$(az acr login --name acrnyjfw2pdfsrie --expose-token --query accessToken -o tsv | tr -d '\r')
+          if [ -z "$TOKEN" ]; then
+            echo "::error title=ACR token exchange failed::Could not obtain ACR push token."
+            exit 1
+          fi
+          echo "::add-mask::$TOKEN"
+          echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to ACR
+        uses: docker/login-action@v3
+        with:
+          registry: acrnyjfw2pdfsrie.azurecr.io
+          username: 00000000-0000-0000-0000-000000000000
+          password: ${{ steps.acr.outputs.token }}
+
+      - name: Build and push API image to ACR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          tags: acrnyjfw2pdfsrie.azurecr.io/api:${{ github.sha }}
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+          cache-from: type=gha,scope=goodsort-api
+          cache-to: type=gha,mode=max,scope=goodsort-api
+
       # container-apps-deploy-action@v2 is broken by an Azure CLI bug in
       # azext_containerapp ("'NoneType' object has no attribute 'linux'").
-      # Build in ACR, run a gated EF migration job inside the Container Apps
-      # environment BEFORE updating live web replicas (AGENTS.md §2 D4), and
-      # only promote the web app once migrations exit 0.
-      - name: Build image, run gated EF migrations, and deploy to Container Apps
+      # Run a gated EF migration job inside the Container Apps environment
+      # BEFORE updating live web replicas (AGENTS.md §2 D4), and only promote
+      # the web app once migrations exit 0.
+      - name: Run gated EF migrations and deploy to Container Apps
         uses: azure/cli@v2
         with:
           inlineScript: |
@@ -108,14 +145,34 @@ jobs:
             APP="${{ secrets.AZURE_CONTAINER_APP_NAME }}"
             JOB="goodsort-db-migrate"
 
-            az acr build --registry acrnyjfw2pdfsrie \
-              --image "api:${{ github.sha }}" \
-              --build-arg GIT_SHA="${{ github.sha }}" \
-              --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              --file Dockerfile .
+            az containerapp show -n "$APP" -g "$RG" -o json > /tmp/app.json
+            readarray -t APP_INFO < <(python3 - <<'PY'
+            import json
+            app = json.load(open("/tmp/app.json"))
+            props = app.get("properties") or {}
+            env_id = props.get("environmentId") or ""
+            registries = (props.get("configuration") or {}).get("registries") or []
+            acr_identity = (registries[0].get("identity") if registries else "") or ""
+            containers = (props.get("template") or {}).get("containers") or []
+            envs = (containers[0].get("env") if containers else []) or []
+            secret_ref = ""
+            plain_val = ""
+            for e in envs:
+                if e.get("name") == "ConnectionStrings__goodsortdb":
+                    secret_ref = e.get("secretRef") or ""
+                    plain_val = e.get("value") or ""
+                    break
+            print(env_id)
+            print(secret_ref)
+            print(acr_identity)
+            print(plain_val)
+            PY
+            )
+            ENV_ID="${APP_INFO[0]:-}"
+            SECRET_REF="${APP_INFO[1]:-}"
+            ACR_IDENTITY="${APP_INFO[2]:-}"
+            PLAIN_SQL_CS="${APP_INFO[3]:-}"
 
-            ENV_ID=$(az containerapp show -n "$APP" -g "$RG" --query properties.environmentId -o tsv)
-            SECRET_REF=$(az containerapp show -n "$APP" -g "$RG" --query "properties.template.containers[0].env[?name=='ConnectionStrings__goodsortdb'].secretRef | [0]" -o tsv 2>/dev/null || true)
             SQL_CS=""
             if [ -n "$SECRET_REF" ] && [ "$SECRET_REF" != "None" ]; then
               SQL_CS=$(az containerapp secret show -n "$APP" -g "$RG" --secret-name "$SECRET_REF" --query value -o tsv 2>/dev/null || true)
@@ -127,7 +184,7 @@ jobs:
               SQL_CS=$(az containerapp secret show -n "$APP" -g "$RG" --secret-name connectionstrings--goodsortdb --query value -o tsv 2>/dev/null || true)
             fi
             if [ -z "$SQL_CS" ]; then
-              SQL_CS=$(az containerapp show -n "$APP" -g "$RG" --query "properties.template.containers[0].env[?name=='ConnectionStrings__goodsortdb'].value | [0]" -o tsv)
+              SQL_CS="$PLAIN_SQL_CS"
             fi
             if [ -z "$SQL_CS" ] || [ "$SQL_CS" = "None" ]; then
               echo "::error title=Missing SQL connection string::Could not resolve ConnectionStrings__goodsortdb for gated EF migration. Refusing to deploy."
@@ -135,17 +192,37 @@ jobs:
             fi
             echo "::add-mask::$SQL_CS"
 
-            ACR_IDENTITY=$(az containerapp show -n "$APP" -g "$RG" --query "properties.configuration.registries[0].identity" -o tsv)
             if [ -z "$ACR_IDENTITY" ] || [ "$ACR_IDENTITY" = "None" ]; then
               echo "::error title=Missing ACR Managed Identity::Could not resolve ACR pull identity from $APP. Refusing to deploy."
               exit 1
             fi
 
-            if az containerapp job show -n "$JOB" -g "$RG" >/dev/null 2>&1; then
-              az containerapp job identity assign -n "$JOB" -g "$RG" --user-assigned "$ACR_IDENTITY" >/dev/null
-              az containerapp job registry set -n "$JOB" -g "$RG" \
-                --server acrnyjfw2pdfsrie.azurecr.io \
-                --identity "$ACR_IDENTITY" >/dev/null
+            if az containerapp job show -n "$JOB" -g "$RG" -o json > /tmp/job.json 2>/dev/null; then
+              readarray -t JOB_INFO < <(python3 - "$ACR_IDENTITY" <<'PY'
+            import json
+            import sys
+            target_id = sys.argv[1].lower()
+            job = json.load(open("/tmp/job.json"))
+            identities = ((job.get("identity") or {}).get("userAssignedIdentities") or {})
+            has_identity = any(k.lower() == target_id for k in identities.keys())
+            registries = ((job.get("properties") or {}).get("configuration") or {}).get("registries") or []
+            has_registry = any(
+                (r.get("server") or "").lower() == "acrnyjfw2pdfsrie.azurecr.io"
+                and (r.get("identity") or "").lower() == target_id
+                for r in registries
+            )
+            print("true" if has_identity else "false")
+            print("true" if has_registry else "false")
+            PY
+              )
+              if [ "${JOB_INFO[0]:-false}" != "true" ]; then
+                az containerapp job identity assign -n "$JOB" -g "$RG" --user-assigned "$ACR_IDENTITY" >/dev/null
+              fi
+              if [ "${JOB_INFO[1]:-false}" != "true" ]; then
+                az containerapp job registry set -n "$JOB" -g "$RG" \
+                  --server acrnyjfw2pdfsrie.azurecr.io \
+                  --identity "$ACR_IDENTITY" >/dev/null
+              fi
               az containerapp job secret set -n "$JOB" -g "$RG" \
                 --secrets "sql-cs=$SQL_CS" >/dev/null
               az containerapp job update -n "$JOB" -g "$RG" \
@@ -171,8 +248,8 @@ jobs:
             EXEC_NAME=$(az containerapp job start -n "$JOB" -g "$RG" --query name -o tsv)
             echo "Started gated EF migration execution: $EXEC_NAME"
             STATUS="Running"
-            for _ in $(seq 1 60); do
-              sleep 5
+            for _ in $(seq 1 100); do
+              sleep 3
               STATUS=$(az containerapp job execution show -n "$JOB" -g "$RG" --job-execution-name "$EXEC_NAME" --query properties.status -o tsv)
               if [ "$STATUS" = "Succeeded" ] || [ "$STATUS" = "Failed" ]; then
                 break
@@ -188,7 +265,10 @@ jobs:
               -g "$RG" \
               --image "$IMAGE"
 
+      # Provisioning runs out-of-band on manual dispatch so routine deploys do
+      # not spend ~53s re-applying Azure OpenAI secrets and env vars.
       - name: Ensure standalone Azure OpenAI is provisioned and wired
+        if: github.event_name == 'workflow_dispatch' && inputs.provision_openai == true
         uses: azure/cli@v2
         env:
           AZURE_OPENAI_DEPLOYMENT: ${{ vars.AZURE_OPENAI_DEPLOYMENT }}

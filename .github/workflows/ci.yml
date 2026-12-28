@@ -5,11 +5,138 @@ on:
     branches: [main]
   push:
     branches: [main]
+    paths:
+      - 'infra/**'
+      - '.github/workflows/ci.yml'
+      - 'scripts/verify-sql-concurrency-trx.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    name: Detect changed areas
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      backend: ${{ steps.filter.outputs.backend }}
+      infra: ${{ steps.filter.outputs.infra }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          event = os.environ["EVENT_NAME"]
+          pr_number = os.environ.get("PR_NUMBER", "")
+          before_sha = os.environ.get("BEFORE_SHA", "")
+          head_sha = os.environ.get("HEAD_SHA", "")
+          output_path = os.environ["GITHUB_OUTPUT"]
+
+          FRONTEND_RE = re.compile(
+              r"^(app|lib|public)/"
+              r"|^(package\.json|package-lock\.json|next\.config\.ts|tsconfig\.json|postcss\.config\.mjs)$"
+              r"|^scripts/submit-indexnow\.mjs$"
+              r"|^\.github/workflows/ci\.yml$"
+          )
+          BACKEND_RE = re.compile(
+              r"^src/"
+              r"|^(Dockerfile|\.dockerignore|azure\.yaml)$"
+              r"|^infra/restore-secrets\.(sh|ps1)$"
+              r"|^scripts/(check-secretref-hygiene\.sh|ensure-acs-domain-linked\.sh|ensure-openai-provisioned\.sh|verify-sql-concurrency-trx\.py)$"
+              r"|^\.github/workflows/(ci|deploy-api|acs-domain-guard)\.yml$"
+              r"|^infra/.*\.bicep$"
+          )
+          INFRA_RE = re.compile(
+              r"^infra/.*\.(bicep|bicepparam|json)$"
+              r"|^\.github/workflows/(ci|infra-whatif)\.yml$"
+          )
+
+          def write_outputs(frontend: bool, backend: bool, infra: bool, reason: str) -> None:
+              print(f"Detected changes ({reason}): frontend={frontend}, backend={backend}, infra={infra}")
+              with open(output_path, "a", encoding="utf-8") as fh:
+                  fh.write(f"frontend={'true' if frontend else 'false'}\n")
+                  fh.write(f"backend={'true' if backend else 'false'}\n")
+                  fh.write(f"infra={'true' if infra else 'false'}\n")
+
+          def fail_open(reason: str) -> None:
+              print(f"::warning title=Change detection fail-open::{reason}. Running all CI jobs.")
+              write_outputs(True, True, True, reason)
+
+          if event == "workflow_dispatch":
+              write_outputs(True, True, True, "workflow_dispatch")
+              sys.exit(0)
+
+          files: list[str] = []
+          if event == "pull_request" and pr_number:
+              proc = subprocess.run(
+                  ["gh", "api", "--paginate", f"repos/{repo}/pulls/{pr_number}/files", "--jq", ".[].filename"],
+                  capture_output=True,
+                  text=True,
+              )
+              if proc.returncode != 0:
+                  fail_open(f"gh api PR files failed ({proc.returncode})")
+                  sys.exit(0)
+              files = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+          elif event == "push":
+              if not before_sha or set(before_sha) == {"0"}:
+                  fail_open("Initial push or zero before SHA")
+                  sys.exit(0)
+              proc = subprocess.run(
+                  ["gh", "api", f"repos/{repo}/compare/{before_sha}...{head_sha}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if proc.returncode != 0:
+                  fail_open(f"gh api compare failed ({proc.returncode})")
+                  sys.exit(0)
+              try:
+                  data = json.loads(proc.stdout)
+              except json.JSONDecodeError as exc:
+                  fail_open(f"Invalid compare JSON ({exc})")
+                  sys.exit(0)
+              raw_files = data.get("files") or []
+              if len(raw_files) >= 300:
+                  fail_open("Compare API returned 300+ files (possibly truncated)")
+                  sys.exit(0)
+              files = [f.get("filename", "") for f in raw_files if f.get("filename")]
+          else:
+              fail_open(f"Unhandled event '{event}'")
+              sys.exit(0)
+
+          if not files:
+              fail_open("No changed files returned")
+              sys.exit(0)
+
+          frontend = any(FRONTEND_RE.search(f) for f in files)
+          backend = any(BACKEND_RE.search(f) for f in files)
+          infra = any(INFRA_RE.search(f) for f in files)
+          write_outputs(frontend, backend, infra, f"{len(files)} file(s)")
+          PY
+
   build-frontend:
     runs-on: ubuntu-latest
     name: Build Next.js
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,6 +145,13 @@ jobs:
           # --experimental-strip-types, which needs 22.6+. Matches quotefor-app.
           node-version: "22"
           cache: npm
+      - name: Cache Next.js build
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ hashFiles('app/**', 'lib/**') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
       - run: npm ci
       - run: npm run type-check
       - run: npm test
@@ -26,6 +160,8 @@ jobs:
   build-backend:
     runs-on: ubuntu-latest
     name: Build .NET API
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
 
     # The money paths are guarded by conditional UPDATEs and a primary key, and
     # the InMemory provider can demonstrate neither: it cannot translate
@@ -55,33 +191,34 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 9.0.x
+          cache: true
+          cache-dependency-path: 'src/**/*.csproj'
       - run: dotnet restore src/GoodSort.sln
       - run: dotnet build src/GoodSort.sln --no-restore -c Release
-      - run: dotnet test src/GoodSort.Api.Tests/GoodSort.Api.Tests.csproj -c Release --nologo --no-restore
-        env:
-          GOODSORT_TEST_SQL: "Server=localhost,1433;User Id=sa;Password=GoodSortCI!2026;TrustServerCertificate=True;"
 
-      # A skipped concurrency test is indistinguishable from a passing one in
-      # the summary line, and skipping is what happens if the service container
-      # is missing or the connection string is wrong. Fail loudly instead.
-      - name: Concurrency tests must have actually run
+      # Single-pass test run emitting TRX so SqlConcurrencyTests is verified
+      # from the same execution instead of running dotnet test a second time.
+      - name: Run .NET tests (including SQL concurrency)
         run: |
-          set +e
-          dotnet test src/GoodSort.Api.Tests/GoodSort.Api.Tests.csproj -c Release --nologo --no-restore --filter "FullyQualifiedName~SqlConcurrencyTests" --logger "console;verbosity=normal" > sql-tests.txt 2>&1
-          code=$?
-          set -e
-          cat sql-tests.txt
-
-          if grep -q "Skipped GoodSort.Api.Tests.SqlConcurrencyTests" sql-tests.txt; then
-            echo "::error title=Concurrency tests skipped::SqlConcurrencyTests did not run. GOODSORT_TEST_SQL is unset or the SQL Server service is unreachable, so nothing verified the money-path races."
-            exit 1
-          fi
-
-          if ! grep -qE "Total tests: [1-9]" sql-tests.txt; then
-            echo "::error title=Concurrency tests did not execute::No tests were discovered or run, so nothing verified the money-path races."
-            exit 1
-          fi
-
-          exit $code
+          rm -f src/GoodSort.Api.Tests/TestResults/test-results.trx
+          dotnet test src/GoodSort.Api.Tests/GoodSort.Api.Tests.csproj -c Release --no-build --nologo \
+            --logger "trx;LogFileName=test-results.trx"
         env:
           GOODSORT_TEST_SQL: "Server=localhost,1433;User Id=sa;Password=GoodSortCI!2026;TrustServerCertificate=True;"
+
+      - name: Concurrency tests must have actually run
+        run: python3 scripts/verify-sql-concurrency-trx.py src/GoodSort.Api.Tests/TestResults/test-results.trx
+
+  validate-bicep:
+    runs-on: ubuntu-latest
+    name: Validate Bicep
+    needs: changes
+    if: needs.changes.outputs.infra == 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and lint infra/main.bicep
+        run: |
+          set -euo pipefail
+          az bicep version || az bicep install
+          az bicep build --file infra/main.bicep --outfile /tmp/goodsort-main.json
+          az bicep lint --file infra/main.bicep

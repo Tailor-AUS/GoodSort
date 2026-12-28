@@ -5,7 +5,7 @@ COPY src/GoodSort.ServiceDefaults/GoodSort.ServiceDefaults.csproj GoodSort.Servi
 RUN dotnet restore GoodSort.Api/GoodSort.Api.csproj
 COPY src/GoodSort.Api/ GoodSort.Api/
 COPY src/GoodSort.ServiceDefaults/ GoodSort.ServiceDefaults/
-RUN dotnet publish GoodSort.Api/GoodSort.Api.csproj -c Release -o /app
+RUN dotnet publish GoodSort.Api/GoodSort.Api.csproj -c Release --no-restore -o /app
 
 FROM mcr.microsoft.com/dotnet/aspnet:9.0
 WORKDIR /app
