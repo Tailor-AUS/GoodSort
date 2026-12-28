@@ -18,10 +18,12 @@ describe("Pass 49 — public marketing, suburb, flyer & guide on-demand alignmen
     assert.match(home, /Drive as a Runner/);
     assert.match(home, /href="\/runner\/signup"/);
     assert.match(home, /Founding streets open · 3 km on-demand/);
+    assert.match(home, /Active area · opt in when bags are full/);
     assert.doesNotMatch(home, /suburb volume unlocks a driver trip/i);
 
     const board = read("app/components/marketing/density-board.tsx");
     assert.match(board, /Active Brisbane suburbs/);
+    assert.match(board, /pending/);
     assert.doesNotMatch(board, /Closest to a volume run|Ready to run/i);
 
     const brisbaneLib = read("lib/brisbane.ts");

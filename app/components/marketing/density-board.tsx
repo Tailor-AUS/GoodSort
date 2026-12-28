@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { apiUrl } from "@/lib/config";
-import { clusterForDay, rankByUnlockProximity, streetInvitePath, titleSuburb, wedgeSuburbs, type GrowthSuburb } from "@/lib/brisbane";
+import { clusterForDay, streetInvitePath, titleSuburb, wedgeSuburbs, type GrowthSuburb } from "@/lib/brisbane";
 
 export function DensityBoard() {
   const [suburbs, setSuburbs] = useState<GrowthSuburb[]>([]);
@@ -33,8 +33,14 @@ export function DensityBoard() {
     };
   }, []);
 
-  const closest = rankByUnlockProximity(suburbs)
-    .filter((s) => (s.containers ?? s.households ?? 0) > 0)
+  const closest = [...suburbs]
+    .filter((s) => (s.containers ?? 0) > 0 || (s.households ?? 0) > 0 || s.live)
+    .sort((a, b) =>
+      (b.containers ?? 0) - (a.containers ?? 0)
+      || (b.households ?? 0) - (a.households ?? 0)
+      || Number(Boolean(b.live)) - Number(Boolean(a.live))
+      || a.suburb.localeCompare(b.suburb),
+    )
     .slice(0, 8);
 
   if (state === "loading") {
@@ -79,12 +85,18 @@ export function DensityBoard() {
           const day = clusterForDay(s);
           const label = titleSuburb(s.suburb);
           const have = s.containers ?? 0;
+          const homes = s.households ?? 0;
+          const statusLabel = have > 0
+            ? `${have.toLocaleString()} pending`
+            : s.live
+              ? "Active"
+              : `${homes} home${homes === 1 ? "" : "s"}`;
           return (
             <li key={s.suburb}>
               <Link href={streetInvitePath({ suburb: s.suburb, day: day?.day ?? s.bestDay, dayName: day?.dayName ?? s.bestDayName })} className="flex items-center justify-between border border-slate-200 rounded-xl px-3 py-3 hover:border-violet-400">
                 <span className="text-[14px] font-semibold text-slate-900">{label}</span>
                 <span className="text-[12px] text-slate-500 tabular-nums">
-                  {have.toLocaleString()} scanned
+                  {statusLabel}
                 </span>
               </Link>
             </li>

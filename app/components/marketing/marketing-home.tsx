@@ -96,6 +96,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
     : null;
   const cluster = dayClusterStats(local, dayHint) ?? dayClusterStats(local);
   const scanned = place ? (local?.containers ?? cluster?.containers ?? 0) : null;
+  const placeIsActive = !!(local?.live ?? cluster?.live) || (local?.households ?? 0) > 0;
   const shareUrl = streetInviteUrl({ suburb: place, day: dayHint, dayName: cluster?.dayName });
   const shareMessage = inviteMessage(shareUrl, place, {
     dayName: cluster?.dayName,
@@ -426,15 +427,23 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
               <div className="flex items-center justify-between gap-2 mb-1">
                 <p className="text-[11px] font-bold text-emerald-200 uppercase tracking-wider glass-text-shadow">{place}</p>
                 <span className="text-[11px] font-bold text-white/90 tabular-nums">
-                  {growth === null ? "Checking…" : `${(scanned ?? 0).toLocaleString()} scanned`}
+                  {growth === null
+                    ? "Checking…"
+                    : (scanned ?? 0) > 0
+                      ? `${(scanned ?? 0).toLocaleString()} pending`
+                      : placeIsActive
+                        ? "Active"
+                        : "Open"}
                 </span>
               </div>
               <p className="text-[15px] font-semibold text-white">
                 {growth === null
                   ? `Loading live ${place} activity…`
-                  : scanned === 0
-                    ? `Be the first to scan in ${place} — tap Request Pickup when full to pool within 3 km.`
-                    : `${scanned?.toLocaleString()} container${scanned === 1 ? "" : "s"} scanned in ${place} — tap Request Pickup when ready to pool within 3 km.`}
+                  : (scanned ?? 0) > 0
+                    ? `${scanned?.toLocaleString()} container${scanned === 1 ? "" : "s"} pending in ${place} — tap Request Pickup when ready to pool within 3 km.`
+                    : placeIsActive
+                      ? `${place} is active — scan containers for 8¢ and tap Request Pickup whenever your bags are full.`
+                      : `Be the first to scan in ${place} — tap Request Pickup when full to pool within 3 km.`}
               </p>
               <div className="mt-3">
                 <InviteActions url={shareUrl} message={shareMessage} compact />
@@ -461,16 +470,18 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
         <div className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 pb-7">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {heroSuburbs.map((s) => {
-              const hasTraction = s.containers >= HERO_TRACTION_THRESHOLD;
-              const badgeLabel = hasTraction ? "Active" : "Founding";
+              const isActive = s.live || s.containers >= HERO_TRACTION_THRESHOLD;
+              const badgeLabel = isActive ? "Active" : "Founding";
               const subtitle = s.containers > 0
-                ? `${s.containers.toLocaleString()} scanned · 3 km on-demand pool`
-                : "Founding streets open · 3 km on-demand";
+                ? `${s.containers.toLocaleString()} pending · 3 km on-demand pool`
+                : s.live
+                  ? "Active area · opt in when bags are full"
+                  : "Founding streets open · 3 km on-demand";
               return (
                 <Link
                   key={s.slug}
                   href={`/brisbane/${s.slug}`}
-                  className={`${hasTraction ? "liquid-glass-emerald" : "liquid-glass"} rounded-[22px] p-4 flex flex-col justify-between gap-2.5 hover:scale-[1.01] active:scale-[0.99] transition-transform`}
+                  className={`${isActive ? "liquid-glass-emerald" : "liquid-glass"} rounded-[22px] p-4 flex flex-col justify-between gap-2.5 hover:scale-[1.01] active:scale-[0.99] transition-transform`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-[16px] font-display font-bold text-white truncate">
@@ -478,7 +489,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
                     </p>
                     <span
                       className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                        hasTraction
+                        isActive
                           ? "bg-emerald-400/90 text-slate-950"
                           : "bg-emerald-500/35 border border-emerald-200/40 text-emerald-100"
                       }`}
