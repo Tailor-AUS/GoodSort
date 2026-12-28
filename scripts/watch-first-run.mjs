@@ -1,4 +1,4 @@
-const API_BASE = "https://api.livelyfield-64227152.eastasia.azurecontainerapps.io";
+const API_BASE = "https://api.thegoodsort.org";
 
 export async function checkStatus() {
   console.log(`[${new Date().toISOString()}] Checking GoodSort status...`);

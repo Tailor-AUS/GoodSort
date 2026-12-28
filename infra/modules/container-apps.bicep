@@ -58,6 +58,12 @@ param pactVisionModel string = 'tailor-fast'
 @description('Enable automated recovery emails (defaults to false, fail-closed).')
 param recoveryEmailEnabled string = 'false'
 
+@description('Require manual admin approval before newly signed-up runners can claim runs.')
+param runnerRequireApproval string = 'false'
+
+@description('Vision gateway per-call timeout in seconds.')
+param visionTimeoutSeconds int = 15
+
 var lawName = take('law-${namePrefix}-${environmentName}-${uniqueSuffix}', 63)
 var caeName = take('cae-${namePrefix}-${environmentName}-${uniqueSuffix}', 32)
 var appName = 'api'
@@ -141,8 +147,12 @@ var baseEnv = [
     value: recoveryEmailEnabled
   }
   {
+    name: 'RUNNER_REQUIRE_APPROVAL'
+    value: runnerRequireApproval
+  }
+  {
     name: 'VISION_TIMEOUT_SECONDS'
-    value: '15'
+    value: string(visionTimeoutSeconds)
   }
 ]
 

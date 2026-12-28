@@ -8,7 +8,7 @@
     "start": "next start",
     "test": "node --experimental-strip-types --test \"lib/**/*.test.ts\"",
     "type-check": "tsc --noEmit",
-    "ios:build": "node -e \"process.env.NEXT_PUBLIC_API_URL='https://api.livelyfield-64227152.eastasia.azurecontainerapps.io'; require('child_process').execSync('npm run build', { stdio: 'inherit' })\"",
+    "ios:build": "node -e \"process.env.NEXT_PUBLIC_API_URL='https://api.thegoodsort.org'; require('child_process').execSync('npm run build', { stdio: 'inherit' })\"",
     "ios:sync": "npm run ios:build && npx cap sync ios",
     "ios:open": "npx cap open ios"
   },

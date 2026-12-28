@@ -1,2 +1,9 @@
 public/*.txt -text
 *.sh text eol=lf
+*.yml text eol=lf
+*.bicep text eol=lf
+*.py text eol=lf
+.dockerignore text eol=lf
+Dockerfile text eol=lf
+infra/bicepconfig.json text eol=lf
+infra/README.md text eol=lf

@@ -119,6 +119,18 @@ param pactVisionModel string = 'tailor-fast'
 ])
 param recoveryEmailEnabled string = 'false'
 
+@description('Require manual admin approval before newly signed-up runners can claim runs.')
+@allowed([
+  'true'
+  'false'
+])
+param runnerRequireApproval string = 'false'
+
+@description('Vision gateway per-call timeout in seconds (clamped 3..60 by VisionService).')
+@minValue(3)
+@maxValue(60)
+param visionTimeoutSeconds int = 15
+
 var suffix = uniqueString(resourceGroup().id, namePrefix, environmentName)
 var acrName = take('acr${namePrefix}${environmentName}${suffix}', 50)
 var kvSuffix = take(suffix, 6)
@@ -222,6 +234,8 @@ module containerApps 'modules/container-apps.bicep' = {
     pactVisionUrl: pactVisionUrl
     pactVisionModel: pactVisionModel
     recoveryEmailEnabled: recoveryEmailEnabled
+    runnerRequireApproval: runnerRequireApproval
+    visionTimeoutSeconds: visionTimeoutSeconds
   }
 }
 
