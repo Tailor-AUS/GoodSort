@@ -121,8 +121,10 @@ param recoveryEmailEnabled string = 'false'
 
 var suffix = uniqueString(resourceGroup().id, namePrefix, environmentName)
 var acrName = take('acr${namePrefix}${environmentName}${suffix}', 50)
-var rawKeyVaultName = take('kv-${namePrefix}-${environmentName}-${suffix}', 24)
-var keyVaultName = endsWith(rawKeyVaultName, '-') ? '${take(rawKeyVaultName, 23)}0' : rawKeyVaultName
+var kvSuffix = take(suffix, 6)
+var rawKvLabel = take('${namePrefix}-${environmentName}', 14)
+var kvLabel = endsWith(rawKvLabel, '-') ? take(rawKvLabel, length(rawKvLabel) - 1) : rawKvLabel
+var keyVaultName = 'kv-${kvLabel}-${kvSuffix}'
 var openAiAccountName = take('oai-${namePrefix}-${environmentName}-${suffix}', 64)
 var sqlServerName = take('sql-${namePrefix}-${environmentName}-${suffix}', 63)
 var acsName = take('acs-${namePrefix}-${environmentName}-${suffix}', 63)

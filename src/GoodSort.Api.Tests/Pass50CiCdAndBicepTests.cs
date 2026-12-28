@@ -154,7 +154,8 @@ public class Pass50CiCdAndBicepTests
         Assert.DoesNotContain("param location string = 'eastasia'", main, StringComparison.Ordinal);
         Assert.Contains("param containerImage string\n", main, StringComparison.Ordinal);
         Assert.DoesNotContain("containerapps-helloworld", main, StringComparison.Ordinal);
-        Assert.Contains("endsWith(rawKeyVaultName, '-')", main, StringComparison.Ordinal);
+        Assert.Contains("var kvSuffix = take(suffix, 6)", main, StringComparison.Ordinal);
+        Assert.Contains("var keyVaultName = 'kv-${kvLabel}-${kvSuffix}'", main, StringComparison.Ordinal);
         Assert.Contains("adminUserEnabled: false", acr, StringComparison.Ordinal);
         Assert.Contains("enableRbacAuthorization: true", kv, StringComparison.Ordinal);
         Assert.Contains("enablePurgeProtection: true", kv, StringComparison.Ordinal);
