@@ -62,7 +62,7 @@ jobs:
               r"|^(Dockerfile|\.dockerignore|azure\.yaml)$"
               r"|^infra/restore-secrets\.(sh|ps1)$"
               r"|^scripts/(check-secretref-hygiene\.sh|ensure-acs-domain-linked\.sh|ensure-openai-provisioned\.sh|verify-sql-concurrency-trx\.py)$"
-              r"|^\.github/workflows/(ci|deploy-api|acs-domain-guard)\.yml$"
+              r"|^\.github/workflows/(ci|deploy-api|acs-domain-guard|infra-whatif|prune-swa-previews)\.yml$"
               r"|^infra/.*\.bicep$"
           )
           INFRA_RE = re.compile(
@@ -233,3 +233,31 @@ jobs:
           az bicep version || az bicep install
           az bicep build --file infra/main.bicep --outfile /tmp/goodsort-main.json
           az bicep lint --file infra/main.bicep
+
+  ci-gate:
+    runs-on: ubuntu-latest
+    name: CI Gate
+    needs: [changes, build-frontend, build-backend, validate-bicep]
+    if: always()
+    steps:
+      - name: Require all applicable CI jobs to pass
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          FRONTEND_RESULT: ${{ needs.build-frontend.result }}
+          BACKEND_RESULT: ${{ needs.build-backend.result }}
+          INFRA_RESULT: ${{ needs.validate-bicep.result }}
+        run: |
+          set -euo pipefail
+          echo "changes=$CHANGES_RESULT frontend=$FRONTEND_RESULT backend=$BACKEND_RESULT infra=$INFRA_RESULT"
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "::error title=CI Gate failed::changes job finished with '$CHANGES_RESULT'."
+            exit 1
+          fi
+          for pair in "frontend=$FRONTEND_RESULT" "backend=$BACKEND_RESULT" "infra=$INFRA_RESULT"; do
+            name="${pair%%=*}"
+            res="${pair#*=}"
+            if [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
+              echo "::error title=CI Gate failed::$name job finished with '$res'."
+              exit 1
+            fi
+          done

@@ -164,6 +164,33 @@ public class Pass50CiCdAndBicepTests
         Assert.Contains("dataLocation: 'Australia'", acs, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Workflows_use_azure_oidc_without_static_credentials_and_expose_ci_gate()
+    {
+        var ci = File.ReadAllText(FindRepoFile(Path.Combine(".github", "workflows", "ci.yml")));
+        Assert.DoesNotContain("\r", ci, StringComparison.Ordinal);
+        Assert.Contains("ci-gate:", ci, StringComparison.Ordinal);
+        Assert.Contains("name: CI Gate", ci, StringComparison.Ordinal);
+        Assert.Contains("if: always()", ci, StringComparison.Ordinal);
+
+        foreach (var wf in new[]
+        {
+            "deploy-api.yml",
+            "acs-domain-guard.yml",
+            "infra-whatif.yml",
+            "prune-swa-previews.yml",
+        })
+        {
+            var text = File.ReadAllText(FindRepoFile(Path.Combine(".github", "workflows", wf)));
+            Assert.False(text.Contains('\r'), $"{wf} must use LF line endings.");
+            Assert.Contains("id-token: write", text, StringComparison.Ordinal);
+            Assert.Contains("client-id: ${{ secrets.AZURE_CLIENT_ID }}", text, StringComparison.Ordinal);
+            Assert.Contains("tenant-id: ${{ secrets.AZURE_TENANT_ID }}", text, StringComparison.Ordinal);
+            Assert.Contains("subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("AZURE_CREDENTIALS", text, StringComparison.Ordinal);
+        }
+    }
+
     private static string StripShellComments(string text) =>
         string.Join("\n", text.Split('\n').Where(l => !l.TrimStart().StartsWith('#')));
 
