@@ -9,7 +9,7 @@ import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
 export const metadata: Metadata = {
   title: "Brisbane suburbs",
   description:
-    "Scan eligible containers in your Brisbane suburb. Earn 8¢ each. About 1,000 scanned containers unlocks a driver trip to the refund point.",
+    "Scan eligible containers in your Brisbane suburb. Earn 8¢ each. Opt in when your bags are full — nearby homes within 3 km pool automatically for a local Runner.",
   alternates: { canonical: "/brisbane" },
 };
 
@@ -42,12 +42,18 @@ export default function BrisbaneIndexPage() {
 
         <div className="rounded-[28px] liquid-glass p-6 mb-6">
           <h1 className="text-3xl font-display font-extrabold text-white glass-text-shadow mb-3">Brisbane suburbs</h1>
-          <p className="text-[14px] text-white/90 leading-relaxed">
-            Anyone in a Brisbane City Council suburb can start scanning today. A volume run unlocks when there are enough containers for one driver trip. Inner south is first because the depots are there.{" "}
+          <p className="text-[14px] text-white/90 leading-relaxed mb-4">
+            Scan in any Brisbane suburb and tap Request Pickup whenever your bags are full — no weekly bin schedule. Nearby opted-in homes within 3 km pool across suburb borders for a local Runner. Inner south is first because the depots are right beside Moorooka, Annerley, and Tarragindi.{" "}
             <Link href="/guides/containers-for-change-brisbane" className="text-white underline decoration-emerald-300 decoration-2 font-bold hover:text-emerald-200">
               How this fits Containers for Change.
             </Link>
           </p>
+          <Link
+            href="/runner/signup"
+            className="inline-flex items-center min-h-[40px] rounded-full bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold px-4 py-1.5 text-[13px] transition-colors"
+          >
+            Drive on demand as a Brisbane Runner →
+          </Link>
         </div>
 
         <div className="rounded-[24px] liquid-glass-light p-5 sm:p-6 mb-7 text-slate-900">

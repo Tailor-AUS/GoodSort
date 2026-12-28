@@ -136,7 +136,7 @@ describe("Pass 45 — Hero contrast/cold-start polish, PII-free campaign attribu
     assert.match(home, /onClick=\{scrollToHowItWorks\}/);
     assert.match(home, /scroll-mt-16/);
     assert.match(home, /href="\/guides\/containers-for-change-brisbane"[^>]*>\s*Guide/);
-    assert.match(home, /Founding streets open · 1,000-can run/);
+    assert.match(home, /Founding streets open · 3 km on-demand/);
     assert.match(home, /selectHeroSuburbs/);
     assert.match(home, /trackCampaignLanding/);
 

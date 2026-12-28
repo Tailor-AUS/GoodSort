@@ -7,7 +7,7 @@ import { ShieldCheck, ChevronRight, Recycle, Banknote, Truck, ArrowDown, Check, 
 import { launchBonusHeadline } from "@/lib/credit";
 import { apiUrl, clearAuth, hasValidToken, persistWaitlistFromUrl, readDayHint, readReferrerId, readStoredProfile, waitlistContinuePath, writeDayHint } from "@/lib/config";
 import { track, trackCampaignLanding } from "@/lib/analytics";
-import { BCC_BIN_DAY_DATASET, HERO_TRACTION_THRESHOLD, LIVE_VOLUME_THRESHOLD, dayClusterStats, daySlug, findSuburb, inviteMessage, sameSuburb, selectHeroSuburbs, streetInviteUrl, type GrowthSuburb } from "@/lib/brisbane";
+import { HERO_TRACTION_THRESHOLD, dayClusterStats, daySlug, findSuburb, inviteMessage, sameSuburb, selectHeroSuburbs, streetInviteUrl, type GrowthSuburb } from "@/lib/brisbane";
 import { Logo } from "@/app/components/shared/logo";
 import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
 import { HeroKerbsideCard, SortAnimation } from "@/app/components/shared/sort-animation";
@@ -96,14 +96,12 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
     : null;
   const cluster = dayClusterStats(local, dayHint) ?? dayClusterStats(local);
   const scanned = place ? (local?.containers ?? cluster?.containers ?? 0) : null;
-  const needed = local?.needed ?? cluster?.needed ?? LIVE_VOLUME_THRESHOLD;
-  const dayLive = !!(local?.live ?? cluster?.live);
+  const placeIsLive = !!(local?.live ?? cluster?.live);
+  const placeHouseholds = local?.households ?? 0;
   const shareUrl = streetInviteUrl({ suburb: place, day: dayHint, dayName: cluster?.dayName });
   const shareMessage = inviteMessage(shareUrl, place, {
     dayName: cluster?.dayName,
     containers: place ? (scanned ?? 0) : undefined,
-    needed: place ? needed : undefined,
-    live: dayLive,
   });
 
   async function sendOtp() {
@@ -177,7 +175,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
               <div className="text-center mb-6">
                 <div className="flex justify-center mb-4"><Logo size="md" dark /></div>
                 <h1 className="text-2xl font-display font-extrabold text-white glass-text-shadow mb-2">Start scanning today</h1>
-                <p className="text-white/85 text-[13px]">Your email. Then your address &amp; payout details. Scan for 8¢ — suburb volume unlocks a driver trip.</p>
+                <p className="text-white/85 text-[13px]">Your email. Then your address &amp; payout details. Scan for 8¢ and tap Request Pickup whenever your bags are full — no weekly bin schedule.</p>
               </div>
               <input type="email" aria-label="Email address" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com"
                 onFocus={(e) => setTimeout(() => e.target.scrollIntoView({ behavior: "smooth", block: "center" }), 300)}
@@ -364,7 +362,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
 
           {inviteFrom && (
             <p className="max-w-xl mx-auto mb-5 text-[14px] font-semibold text-white liquid-glass-emerald rounded-2xl px-4 py-3">
-              {inviteFrom.name} invited you{suburbName ? ` to scan in ${suburbName}` : ""}. Join and scan — suburb volume unlocks a driver trip.
+              {inviteFrom.name} invited you{suburbName ? ` to scan in ${suburbName}` : ""}. Join and scan for 8¢ — tap Request Pickup whenever your bags are full (no weekly bins).
             </p>
           )}
 
@@ -372,7 +370,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
             Scan, sort, skip the depot.
           </h1>
           <p className="text-white text-[16px] sm:text-[19px] font-medium leading-relaxed max-w-xl mx-auto mb-6 glass-text-shadow">
-            Scan a can, earn 8¢. We collect from your kerb — you never drive to a depot.
+            Scan a can, earn 8¢. Opt in when your bags are full — no weekly bin schedule, no depot queue.
           </p>
 
           {/* Primary Liquid Glass Scan Action Capsule (bright milky glass for WCAG AAA legibility over sunlit sky) */}
@@ -404,7 +402,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
               }}
               className="inline-flex items-center justify-center min-h-[44px] mt-2.5 px-4 py-2 rounded-full liquid-glass-subtle hover:bg-white/25 text-white text-[13px] font-semibold transition-colors glass-text-shadow"
             >
-              No container handy? Join your suburb waitlist or sign in →
+              No container handy? Sign in or create your account →
             </button>
           </div>
 
@@ -430,24 +428,26 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
               <div className="flex items-center justify-between gap-2 mb-1">
                 <p className="text-[11px] font-bold text-emerald-200 uppercase tracking-wider glass-text-shadow">{place}</p>
                 <span className="text-[11px] font-bold text-white/90 tabular-nums">
-                  {growth === null ? "Checking…" : `${(scanned ?? 0).toLocaleString()} / ${LIVE_VOLUME_THRESHOLD.toLocaleString()}`}
+                  {growth === null
+                    ? "Checking…"
+                    : (scanned ?? 0) > 0
+                      ? `${(scanned ?? 0).toLocaleString()} pending`
+                      : placeIsLive
+                        ? "Active"
+                        : "Founding"}
                 </span>
               </div>
               <p className="text-[15px] font-semibold text-white">
                 {growth === null
-                  ? `Loading live ${place} volume…`
-                  : dayLive
-                  ? `Enough containers for a driver trip — bag out when we collect.`
-                  : scanned === 0
-                    ? `Be the first scan in ${place} — 1,000 cans unlocks kerb pickup.`
-                    : `${scanned?.toLocaleString()}/${LIVE_VOLUME_THRESHOLD.toLocaleString()} containers. ${needed.toLocaleString()} more and we drive.`}
+                  ? `Loading live ${place} activity…`
+                  : (scanned ?? 0) > 0
+                    ? `${scanned?.toLocaleString()} container${scanned === 1 ? "" : "s"} pending in ${place} — tap Request Pickup when ready to pool within 3 km.`
+                    : placeIsLive
+                      ? `${place} is active — scan containers for 8¢ and tap Request Pickup whenever your bags are full.`
+                      : placeHouseholds > 0
+                        ? `${placeHouseholds.toLocaleString()} home${placeHouseholds === 1 ? "" : "s"} joined in ${place} — scan for 8¢ and tap Request Pickup when full to pool within 3 km.`
+                        : `Be the first to scan in ${place} — tap Request Pickup when full to pool within 3 km.`}
               </p>
-              <div className="h-1.5 rounded-full bg-white/20 overflow-hidden mt-2.5">
-                <div
-                  className="h-full rounded-full bg-emerald-400 transition-all"
-                  style={{ width: `${Math.max(Math.min(100, Math.round(((scanned ?? 0) / LIVE_VOLUME_THRESHOLD) * 100)), (scanned ?? 0) > 0 ? 6 : 4)}%` }}
-                />
-              </div>
               <div className="mt-3">
                 <InviteActions url={shareUrl} message={shareMessage} compact />
               </div>
@@ -469,23 +469,22 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
           )}
         </div>
 
-        {/* Bottom Floating Translucent Liquid Glass Suburb Cards (matching 2D inspiration) */}
+        {/* Bottom Floating Translucent Liquid Glass Suburb Cards */}
         <div className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 pb-7">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {heroSuburbs.map((s) => {
-              const progressPct = Math.min(100, Math.round((s.containers / LIVE_VOLUME_THRESHOLD) * 100));
-              const isFounding = !s.live && s.containers < HERO_TRACTION_THRESHOLD;
-              const badgeLabel = s.live ? "Ready" : isFounding ? "Founding" : "Forming";
-              const subtitle = s.live || !isFounding
-                ? `${s.containers.toLocaleString()} / ${LIVE_VOLUME_THRESHOLD.toLocaleString()} cans`
-                : s.containers > 0
-                ? `${s.containers.toLocaleString()} scanned · 1,000-can run forming`
-                : "Founding streets open · 1,000-can run";
+              const isActive = s.live || s.containers >= HERO_TRACTION_THRESHOLD;
+              const badgeLabel = isActive ? "Active" : "Founding";
+              const subtitle = s.containers > 0
+                ? `${s.containers.toLocaleString()} pending · 3 km on-demand pool`
+                : s.live
+                  ? "Active area · opt in when bags are full"
+                  : "Founding streets open · 3 km on-demand";
               return (
                 <Link
                   key={s.slug}
                   href={`/brisbane/${s.slug}`}
-                  className={`${s.live ? "liquid-glass-emerald" : "liquid-glass"} rounded-[22px] p-4 flex flex-col justify-between gap-2.5 hover:scale-[1.01] active:scale-[0.99] transition-transform`}
+                  className={`${isActive ? "liquid-glass-emerald" : "liquid-glass"} rounded-[22px] p-4 flex flex-col justify-between gap-2.5 hover:scale-[1.01] active:scale-[0.99] transition-transform`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-[16px] font-display font-bold text-white truncate">
@@ -493,7 +492,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
                     </p>
                     <span
                       className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                        s.live
+                        isActive
                           ? "bg-emerald-400/90 text-slate-950"
                           : "bg-emerald-500/35 border border-emerald-200/40 text-emerald-100"
                       }`}
@@ -501,17 +500,9 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
                       {badgeLabel}
                     </span>
                   </div>
-                  <div>
-                    <p className="text-[12px] text-white/95 tabular-nums mb-1.5 glass-text-shadow">
-                      {subtitle}
-                    </p>
-                    <div className="h-1.5 rounded-full bg-white/20 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-emerald-400"
-                        style={{ width: `${s.containers > 0 ? Math.max(progressPct, 6) : 0}%` }}
-                      />
-                    </div>
-                  </div>
+                  <p className="text-[12px] text-white/95 tabular-nums glass-text-shadow">
+                    {subtitle}
+                  </p>
                 </Link>
               );
             })}
@@ -569,9 +560,9 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
                 body="Use any 4 household bags (Woolies/Coles or garbage bags) for Aluminium (ALU), Clear Plastic (CLR), Coloured Plastic & Poppers (COL), and Glass (GLS)."
                 tag="Your own bags — no wheelie bins" tagColor="bg-emerald-50 text-emerald-800" />
               <StepRow icon={<Truck className="w-5 h-5" />} color="from-slate-800 to-slate-950" num={3}
-                title="Suburb volume run"
-                body={`At about ${LIVE_VOLUME_THRESHOLD} containers in your suburb, we drive. Tag and put your bags by the front gate; we handle the depot trip.`}
-                tag="One driver trip" tagColor="bg-slate-100 text-slate-700" />
+                title="Request pickup when full"
+                body="No weekly bin schedule. Tap Request Pickup whenever your bags are full — nearby opted-in homes within 3 km pool automatically for a local Runner."
+                tag="On-demand · 3 km pool" tagColor="bg-slate-100 text-slate-700" />
               <StepRow icon={<Banknote className="w-5 h-5" />} color="from-emerald-500 to-emerald-700" num={4}
                 title="Get paid 8¢/can — plus Good Sort Points"
                 body="Credits clear to PayID or bank from $20 after depot verification. Share your link to earn 100 Good Sort Points when a neighbour joins plus 1 point/can (non-cash points track street rank and unlock community rewards)."
@@ -584,8 +575,31 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
       <section className="px-6 py-6">
         <div className="max-w-lg mx-auto flex flex-wrap justify-center gap-4">
           <TrustItem icon={<MapPin className="w-4 h-4" />} text="Scan today in Brisbane" />
-          <TrustItem icon={<Check className="w-4 h-4" />} text="Volume run when ready" />
+          <TrustItem icon={<Check className="w-4 h-4" />} text="Opt in when full — no weekly bins" />
           <TrustItem icon={<Check className="w-4 h-4" />} text="Credits clear after depot verify" />
+        </div>
+      </section>
+
+      {/* Runner supply recruitment strip — two-sided Uber flywheel */}
+      <section className="px-5 py-4 max-w-2xl mx-auto">
+        <div className="rounded-[28px] bg-slate-950 text-white px-6 py-7 sm:px-8 border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-[0.15em] text-emerald-300 mb-1">
+              Local Runners · {suburbName ?? "Brisbane"}
+            </p>
+            <h2 className="text-[20px] font-display font-extrabold leading-tight mb-1.5">
+              Drive on demand around {suburbName ?? "Brisbane"}
+            </h2>
+            <p className="text-[13px] text-white/75 leading-relaxed">
+              Earn 2¢–4¢/container (target ~3¢/can, $20 min run) collecting QR-tagged bags across dense 3 km clusters — no fixed shifts.
+            </p>
+          </div>
+          <Link
+            href="/runner/signup"
+            className="shrink-0 inline-flex items-center justify-center rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold px-5 py-3.5 text-[14px] min-h-[48px] transition-colors"
+          >
+            Drive as a Runner <ChevronRight className="w-4 h-4 ml-1" />
+          </Link>
         </div>
       </section>
 
@@ -595,7 +609,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
             Start scanning in your suburb
           </h2>
           <p className="text-slate-500 text-[14px] mb-8">
-            About {LIVE_VOLUME_THRESHOLD} containers in your suburb and we drive.
+            Scan cans for 8¢, sort at home, and request pickup whenever your bags are full.
           </p>
           <GreenButton onClick={() => { track("waitlist_cta", { suburb: place }); router.push("/scan"); }}>
             Scan a container <ChevronRight className="w-5 h-5 inline ml-1" />

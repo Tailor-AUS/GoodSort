@@ -45,10 +45,12 @@ describe("Pass 48 — two-sided Uber dispatch loop & stale copy cleanup", () => 
     assert.doesNotMatch(onboard, /collectionDay \?\? 0/);
   });
 
-  it("bumps app-version and SW_VERSION together to 20261112-qa-pass48", () => {
+  it("keeps app-version and SW_VERSION synchronized", () => {
     const layout = read("app/layout.tsx");
     const sw = read("public/sw.js");
-    assert.match(layout, /name="app-version"\s+content="20261112-qa-pass48"/);
-    assert.match(sw, /const SW_VERSION = "20261112-qa-pass48";/);
+    const layoutVer = layout.match(/name="app-version"\s+content="([^"]+)"/)?.[1];
+    const swVer = sw.match(/const SW_VERSION = "([^"]+)";/)?.[1];
+    assert.ok(layoutVer);
+    assert.equal(swVer, layoutVer);
   });
 });

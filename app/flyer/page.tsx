@@ -141,7 +141,7 @@ export default function FlyerPage() {
             DON&apos;T THROW 10¢ CANS IN THE RUBBISH.
           </h2>
           <p className="text-sm md:text-base font-bold text-slate-900 mb-4">
-            This house gets paid to sort cans &amp; bottles at home with The Good Sort. Join our street&apos;s 1,000-container pickup run — and earn bonus Good Sort Points when neighbours join:
+            This house gets paid to sort cans &amp; bottles at home with The Good Sort. Tap Request Pickup whenever your bags are full (no weekly bin schedule) — nearby homes within 3 km pool automatically, plus earn bonus Good Sort Points when neighbours join:
           </p>
           <div className="rounded-2xl bg-slate-950 text-white px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 overflow-hidden">
             <div className="min-w-0 flex-1">
@@ -171,7 +171,7 @@ export default function FlyerPage() {
           </h1>
 
           <p className="text-base text-slate-700 leading-relaxed mb-6">
-            Don&apos;t load sticky bags into your car or lose 3¢/can to home-pickup fees. Scan eligible drink cans and bottles on your phone, sort them into four streams at home, and unlock a local driver run for {suburbLabel ? `${suburbLabel}` : "our street"}.
+            Don&apos;t load sticky bags into your car or lose 3¢/can to home-pickup fees. Scan eligible drink cans and bottles on your phone, sort them into four streams at home, and tap Request Pickup whenever your bags are full — nearby {suburbLabel ? `${suburbLabel}` : "local"} homes within 3 km pool automatically for a Runner.
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
@@ -183,10 +183,10 @@ export default function FlyerPage() {
               </p>
             </div>
             <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4">
-              <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-700 mb-1">2. Suburb volume run</p>
-              <p className="text-lg font-extrabold text-slate-900 mb-1">1,000 cans</p>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-700 mb-1">2. Request pickup</p>
+              <p className="text-lg font-extrabold text-slate-900 mb-1">3 km pool</p>
               <p className="text-xs text-slate-600">
-                When {suburbLabel ? suburbLabel : "our suburb"} hits 1,000 scanned containers, a local driver collects the sorted bags from the kerb.
+                No weekly bin day. Tap Request Pickup when your bags are full — opted-in homes within 3 km around {suburbLabel ? suburbLabel : "your street"} dispatch a local Runner.
               </p>
             </div>
             <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4">
