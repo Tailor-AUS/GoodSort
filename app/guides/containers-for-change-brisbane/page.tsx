@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { LIVE_VOLUME_THRESHOLD, wedgeSuburbs } from "@/lib/brisbane";
+import { wedgeSuburbs } from "@/lib/brisbane";
 import { Logo } from "@/app/components/shared/logo";
 import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
 import { SITE_URL, SOCIAL_IMAGE } from "@/app/seo";
@@ -97,8 +97,8 @@ export default function ContainersForChangeBrisbanePage() {
       <p className="text-[16px] text-slate-700 leading-relaxed mb-8">
         The Good Sort is the at-home, on-demand version. Scan a container, earn an 8¢ sorting
         credit, sort into your own bags, and tap Request Pickup whenever you&apos;re ready —
-        no weekly bin schedule. Nearby opted-in homes within 3 km pool automatically for a
-        local Runner (about {LIVE_VOLUME_THRESHOLD.toLocaleString()} cans fills a full run).
+        no weekly bin schedule. Nearby opted-in homes within 3 km pool automatically across
+        suburb borders once combined Runner payout reaches $20.
       </p>
 
       <Link
@@ -144,10 +144,9 @@ export default function ContainersForChangeBrisbanePage() {
       <p className="text-[15px] text-slate-600 leading-relaxed mb-4">
         There is no fixed weekly bin night. Tap Request Pickup in the app whenever your
         sorted bags are full. Opted-in homes within 3 km pool across suburb borders and
-        auto-dispatch to local Runners as soon as combined payout crosses the $20 minimum
-        (with about {LIVE_VOLUME_THRESHOLD.toLocaleString()} containers forming a full
-        suburb run). Until a Runner claims your run, keep your bags indoors. City-wide
-        totals never unlock a run.
+        auto-dispatch to local Runners as soon as estimated Runner payout crosses the $20
+        minimum (separate from your 8¢ household sorting credit). Until a Runner claims
+        your run, keep your bags indoors. City-wide totals never unlock a run.
       </p>
       <p className="text-[15px] text-slate-600 leading-relaxed">
         Inner south is first: Moorooka, Annerley, and Tarragindi (4103/4105/4121) —

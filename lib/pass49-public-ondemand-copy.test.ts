@@ -13,10 +13,20 @@ describe("Pass 49 — public marketing, suburb, flyer & guide on-demand alignmen
   it("aligns MarketingHome and SortAnimation to pure Request Pickup + 3 km pooling and adds Runner recruitment CTA", () => {
     const home = read("app/components/marketing/marketing-home.tsx");
     assert.match(home, /Opt in when your bags are full — no weekly bin schedule, no depot queue/);
+    assert.match(home, /Sign in or create your account →/);
     assert.match(home, /title="Request pickup when full"/);
     assert.match(home, /Drive as a Runner/);
     assert.match(home, /href="\/runner\/signup"/);
     assert.match(home, /Founding streets open · 3 km on-demand/);
+    assert.doesNotMatch(home, /suburb volume unlocks a driver trip/i);
+
+    const board = read("app/components/marketing/density-board.tsx");
+    assert.match(board, /Active Brisbane suburbs/);
+    assert.doesNotMatch(board, /Closest to a volume run|Ready to run/i);
+
+    const brisbaneLib = read("lib/brisbane.ts");
+    assert.match(brisbaneLib, /tap Request Pickup/);
+    assert.doesNotMatch(brisbaneLib, /has enough scanned containers for a The Good Sort volume run/i);
 
     const anim = read("app/components/shared/sort-animation.tsx");
     assert.match(anim, /Step 3 · On-demand 3 km pickup/);

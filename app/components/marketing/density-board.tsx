@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { apiUrl } from "@/lib/config";
-import { LIVE_VOLUME_THRESHOLD, clusterForDay, rankByUnlockProximity, streetInvitePath, titleSuburb, wedgeSuburbs, type GrowthSuburb } from "@/lib/brisbane";
+import { clusterForDay, rankByUnlockProximity, streetInvitePath, titleSuburb, wedgeSuburbs, type GrowthSuburb } from "@/lib/brisbane";
 
 export function DensityBoard() {
   const [suburbs, setSuburbs] = useState<GrowthSuburb[]>([]);
@@ -38,13 +38,13 @@ export function DensityBoard() {
     .slice(0, 8);
 
   if (state === "loading") {
-    return <p className="text-[13px] text-slate-400 mb-8">Checking which suburbs are closest to a volume run…</p>;
+    return <p className="text-[13px] text-slate-400 mb-8">Checking recent Brisbane suburb activity…</p>;
   }
 
   if (state === "unavailable") {
     return (
       <p className="text-[13px] text-slate-400 mb-8">
-        Suburb volume loads when the API is reachable. About {LIVE_VOLUME_THRESHOLD} containers — enough for one driver trip — unlock a run. City-wide totals never do.
+        Suburb activity loads when the API is reachable. Scan at home for 8¢ and tap Request Pickup whenever your bags are full — nearby opted-in homes within 3 km pool automatically for a local Runner.
       </p>
     );
   }
@@ -54,7 +54,7 @@ export function DensityBoard() {
     return (
       <div className="mb-10">
         <p className="text-[13px] text-slate-500 mb-3">
-          No scanned volume yet. Be the first scan. About {LIVE_VOLUME_THRESHOLD} containers and we run a trip to the refund point.
+          No scanned containers yet. Start scanning in your suburb — tap Request Pickup whenever your bags are full to pool within 3 km.
         </p>
         <div className="flex flex-wrap gap-2">
           {wedge.map((s) => (
@@ -73,7 +73,7 @@ export function DensityBoard() {
 
   return (
     <div className="mb-10">
-      <h2 className="text-[12px] uppercase tracking-wider text-slate-400 font-semibold mb-3">Closest to a volume run</h2>
+      <h2 className="text-[12px] uppercase tracking-wider text-slate-400 font-semibold mb-3">Active Brisbane suburbs</h2>
       <ul className="space-y-2">
         {closest.map((s) => {
           const day = clusterForDay(s);
@@ -83,8 +83,8 @@ export function DensityBoard() {
             <li key={s.suburb}>
               <Link href={streetInvitePath({ suburb: s.suburb, day: day?.day ?? s.bestDay, dayName: day?.dayName ?? s.bestDayName })} className="flex items-center justify-between border border-slate-200 rounded-xl px-3 py-3 hover:border-violet-400">
                 <span className="text-[14px] font-semibold text-slate-900">{label}</span>
-                <span className="text-[12px] text-slate-500">
-                  {s.live ? "Ready to run" : `${have}/${LIVE_VOLUME_THRESHOLD}`}
+                <span className="text-[12px] text-slate-500 tabular-nums">
+                  {have.toLocaleString()} scanned
                 </span>
               </Link>
             </li>

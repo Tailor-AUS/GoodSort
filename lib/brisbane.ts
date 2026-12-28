@@ -163,13 +163,10 @@ export function inviteShareText(
 ) {
   const place = suburb ? titleSuburb(suburb) : "our suburb";
   const count = opts?.containers ?? opts?.households;
-  if (opts?.live) {
-    return `${place} has enough scanned containers for a The Good Sort volume run. Scan eligible cans and bottles — 8¢ sorting credit each. Bag out when they collect:`;
+  if (count != null && count > 0) {
+    return `${count.toLocaleString()} container${count === 1 ? "" : "s"} scanned around ${place} on The Good Sort. Earn an 8¢ sorting credit each — tap Request Pickup when your bags are full (no weekly bin schedule, 3 km pooling):`;
   }
-  if (count != null && count > 0 && opts?.needed != null) {
-    return `${place} is ${count}/${LIVE_VOLUME_THRESHOLD} containers toward a The Good Sort driver trip. Scan today for 8¢. ${opts.needed} more and they run to the refund point:`;
-  }
-  return `Scan eligible cans and bottles with The Good Sort in ${place}. Earn 8¢ each. When the suburb hits ${LIVE_VOLUME_THRESHOLD} containers they run a driver trip to the refund point:`;
+  return `Scan eligible cans and bottles at home with The Good Sort in ${place}. Earn an 8¢ sorting credit each and tap Request Pickup whenever your bags are full (no weekly bin schedule, 3 km pooling):`;
 }
 
 export function inviteMessage(url: string, suburb?: string | null, opts?: { dayName?: string | null; households?: number; containers?: number; needed?: number; live?: boolean }) {
