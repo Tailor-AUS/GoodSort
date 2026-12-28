@@ -19,6 +19,8 @@ public class RunGenerationService : BackgroundService
     private readonly SemaphoreSlim _localPassLock = new(1, 1);
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
     private int _rerunRequested;
+    private int _alertRetryScheduled;
+    private CancellationToken _stoppingToken;
     private DateTime _lastRepriceAt = DateTime.MinValue;
 
     public RunGenerationService(IServiceProvider services, ILogger<RunGenerationService> logger)
@@ -41,8 +43,49 @@ public class RunGenerationService : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Schedules a lightweight, alert-only follow-up retry when the runner-alert
+    /// distributed lease is temporarily busy, without re-triggering the full
+    /// city-wide run generation pass. Capped to 2 delayed retries so a crashed
+    /// lease holder cannot spin until its 5-minute TTL expires.
+    /// </summary>
+    private void ScheduleAlertRetry(int attempt = 0)
+    {
+        if (attempt >= 2) return;
+        if (Interlocked.CompareExchange(ref _alertRetryScheduled, 1, 0) != 0) return;
+
+        var token = _stoppingToken;
+        _ = Task.Run(async () =>
+        {
+            var retryNeeded = false;
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(30), token);
+                using var notifyScope = _services.CreateScope();
+                var notif = notifyScope.ServiceProvider.GetService<NotificationService>();
+                if (notif is not null)
+                    await notif.SendPendingNewRunAlertsAsync(onDeferred: () => retryNeeded = true);
+            }
+            catch (OperationCanceledException)
+            {
+                retryNeeded = false;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Deferred Runner alert retry failed");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _alertRetryScheduled, 0);
+                if (retryNeeded && !token.IsCancellationRequested)
+                    ScheduleAlertRetry(attempt + 1);
+            }
+        });
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        _stoppingToken = stoppingToken;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -173,7 +216,7 @@ public class RunGenerationService : BackgroundService
                     using var notifyScope = _services.CreateScope();
                     var notif = notifyScope.ServiceProvider.GetService<NotificationService>();
                     if (notif is not null)
-                        await notif.SendPendingNewRunAlertsAsync(onDeferred: SignalWake);
+                        await notif.SendPendingNewRunAlertsAsync(onDeferred: () => ScheduleAlertRetry(0));
                 }
                 catch (Exception ex)
                 {
