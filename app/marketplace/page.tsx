@@ -267,18 +267,7 @@ export default function MarketplacePage() {
                 </button>
               </div>
 
-              {typeof selectedCentroid.progressPct === "number" && (
-                <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden mb-4">
-                  <div
-                    className="h-full rounded-full bg-emerald-600 transition-all"
-                    style={{
-                      width: `${Math.max(selectedCentroid.progressPct, selectedCentroid.containers > 0 ? 4 : 0)}%`,
-                    }}
-                  />
-                </div>
-              )}
-
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 mt-3">
                 {selectedCentroid.slug && (
                   <Link
                     href={`/brisbane/${selectedCentroid.slug}`}
@@ -377,8 +366,7 @@ export default function MarketplacePage() {
                                 {c.label}
                               </p>
                               <p className="text-[11px] text-slate-500">
-                                {c.vagueCountLabel}
-                                {typeof c.progressPct === "number" ? ` · ${c.progressPct}%` : ""}
+                                {c.vagueCountLabel} · 3 km pool
                               </p>
                             </div>
                           </div>

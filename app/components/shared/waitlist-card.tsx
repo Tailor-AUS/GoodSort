@@ -47,8 +47,10 @@ export function WaitlistCard({ suburb, households, needed, live, binStatus, dayN
     title = `${place} pickup run is active`;
     body = "We'll tell you when to put your tagged bags on the kerb. Invite neighbours so more local runs stay fast.";
   } else if (live) {
-    title = `${place} · ready for on-demand pickup`;
-    body = "Nearby homes can pool together right now. Tap Request Pickup whenever your tagged bags are ready.";
+    title = building ? `${place} · Runner runs active nearby` : `${place} · ready for on-demand pickup`;
+    body = building
+      ? "Common-area pickups are phase 2 — invite nearby houses to scan and pool kerb pickups."
+      : "Nearby homes can pool together right now. Tap Request Pickup whenever your tagged bags are ready.";
   }
 
   return (

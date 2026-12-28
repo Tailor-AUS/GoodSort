@@ -320,9 +320,11 @@ export function WaitlistHome({
                     </Link>
                   </div>
                   <p className="text-[11px] text-white/75 mt-1">
-                    {live
-                      ? "Tap Request Pickup whenever your bags are full."
-                      : "Opted-in homes within 3 km pool automatically for a local Runner."}
+                    {building
+                      ? "Common-area pickups are phase 2 — join your Building Syndicate or invite nearby houses."
+                      : live
+                        ? "Tap Request Pickup whenever your bags are full."
+                        : "Opted-in homes within 3 km pool automatically for a local Runner."}
                   </p>
                 </div>
               </div>
@@ -577,7 +579,9 @@ export function WaitlistHome({
                       No scheduled pickups yet
                     </h2>
                     <p className="text-[13px] text-white/80 max-w-[290px] mx-auto leading-relaxed mb-5">
-                      {place} has {containers.toLocaleString()} scanned container{containers === 1 ? "" : "s"} in the 3 km pool. Scan at home, sort into four bags, and tap Request Pickup whenever you&apos;re ready — no weekly bin schedule.
+                      {building
+                        ? `${place} has ${containers.toLocaleString()} scanned container${containers === 1 ? "" : "s"} nearby. Common-area pickups are phase 2 — invite nearby houses to scan and grow your 3 km pool.`
+                        : `${place} has ${containers.toLocaleString()} scanned container${containers === 1 ? "" : "s"} in the 3 km pool. Scan at home, sort into four bags, and tap Request Pickup whenever you're ready — no weekly bin schedule.`}
                     </p>
                     <button
                       type="button"
