@@ -311,7 +311,19 @@ public class NotificationService
     public static readonly TimeSpan RunnerAlertCooldown = TimeSpan.FromHours(4);
     public static readonly TimeSpan RunnerLocationFreshness = TimeSpan.FromHours(24);
     private static readonly SemaphoreSlim RunnerAlertLock = new(1, 1);
+    private static int _runnerAlertRerunRequested;
     private const string RunnerAlertLeaseName = "runner-new-run-alerts";
+
+    /// <summary>
+    /// Returns run IDs where at least one runner alert succeeded AND zero sends failed,
+    /// so partial failures keep the run pending for retry while succeeded runners stay on cooldown.
+    /// </summary>
+    public static HashSet<Guid> ComputeCompletedAlertRunIds(ISet<Guid> succeededRunIds, ISet<Guid> failedRunIds)
+    {
+        var completed = new HashSet<Guid>(succeededRunIds);
+        completed.ExceptWith(failedRunIds);
+        return completed;
+    }
 
     /// <summary>
     /// Builds a sanitized household email when a Runner claims a run.
@@ -441,77 +453,53 @@ public class NotificationService
     /// <summary>
     /// Durably alerts eligible approved Runners about all un-alerted available runs
     /// (covering GenerateRuns, AbsorbFullBinHouseholds, and RepriceAvailableRuns promotions).
+    /// Coalesces concurrent triggers via _runnerAlertRerunRequested and invokes onDeferred
+    /// if the distributed lease remains busy so the caller can wake a follow-up pass.
     /// Checks MakeClient() before acquiring any lock or stamping timestamps so unconfigured
     /// ACS never suppresses future alerts.
     /// </summary>
-    public async Task<int> SendPendingNewRunAlertsAsync()
+    public async Task<int> SendPendingNewRunAlertsAsync(Action? onDeferred = null)
     {
         if (MakeClient() is null) return 0;
 
-        if (!await RunnerAlertLock.WaitAsync(TimeSpan.FromSeconds(2)))
+        if (!await RunnerAlertLock.WaitAsync(TimeSpan.FromSeconds(5)))
+        {
+            Interlocked.Exchange(ref _runnerAlertRerunRequested, 1);
             return 0;
+        }
 
         try
         {
             var alertHolder = Guid.NewGuid();
-            if (!await SingletonLease.TryAcquire(_db, RunnerAlertLeaseName, TimeSpan.FromMinutes(5), holder: alertHolder))
+            var acquired = await SingletonLease.TryAcquire(_db, RunnerAlertLeaseName, TimeSpan.FromMinutes(5), holder: alertHolder);
+            for (var attempt = 0; attempt < 5 && !acquired; attempt++)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(300));
+                acquired = await SingletonLease.TryAcquire(_db, RunnerAlertLeaseName, TimeSpan.FromMinutes(5), holder: alertHolder);
+            }
+
+            if (!acquired)
+            {
+                onDeferred?.Invoke();
                 return 0;
+            }
 
             try
             {
-                var utcNow = DateTime.UtcNow;
-                var pendingRuns = await _db.Runs
-                    .Include(r => r.Stops)
-                    .Where(r => r.Status == "available"
-                             && r.RunnerId == null
-                             && r.ExpiresAt > utcNow
-                             && r.RunnerAlertedAt == null)
-                    .ToListAsync();
-                if (pendingRuns.Count == 0) return 0;
-
-                var busyRunnerIds = (await _db.Runs.AsNoTracking()
-                    .Where(r => r.RunnerId != null
-                             && (r.Status == "claimed" || r.Status == "in_progress" || r.Status == "delivering"))
-                    .Select(r => r.RunnerId!.Value)
-                    .Distinct()
-                    .ToListAsync()).ToHashSet();
-
-                var runners = await _db.RunnerProfiles
-                    .Include(rp => rp.Profile)
-                    .Where(rp => rp.ApprovalStatus == "approved"
-                              && rp.Profile.Email != null
-                              && rp.Profile.Email != "")
-                    .ToListAsync();
-                if (runners.Count == 0) return 0;
-
-                var targets = SelectEligibleRunnersForAlert(runners, pendingRuns, busyRunnerIds, utcNow);
-                if (targets.Count == 0) return 0;
-
-                var alertedRunIds = new HashSet<Guid>();
-                var sent = 0;
-                foreach (var (runner, run) in targets)
+                var totalSent = 0;
+                var iterations = 0;
+                do
                 {
-                    var (subject, body) = BuildNewRunAvailableEmail(runner.Profile.Name, run, run.Stops.Count);
-                    if (await Send(runner.Profile.Email!, subject, body))
-                    {
-                        runner.LastRunAlertedAt = DateTime.UtcNow;
-                        alertedRunIds.Add(run.Id);
-                        sent++;
-                    }
+                    Interlocked.Exchange(ref _runnerAlertRerunRequested, 0);
+                    iterations++;
+                    totalSent += await DispatchPendingNewRunAlertsOnceAsync();
                 }
+                while (iterations < 3 && Interlocked.Exchange(ref _runnerAlertRerunRequested, 0) == 1);
 
-                if (sent > 0)
-                {
-                    var stamp = DateTime.UtcNow;
-                    foreach (var run in pendingRuns)
-                    {
-                        if (alertedRunIds.Contains(run.Id))
-                            run.RunnerAlertedAt = stamp;
-                    }
-                    await _db.SaveChangesAsync();
-                }
+                if (Volatile.Read(ref _runnerAlertRerunRequested) == 1)
+                    onDeferred?.Invoke();
 
-                return sent;
+                return totalSent;
             }
             finally
             {
@@ -522,6 +510,69 @@ public class NotificationService
         {
             RunnerAlertLock.Release();
         }
+    }
+
+    private async Task<int> DispatchPendingNewRunAlertsOnceAsync()
+    {
+        var utcNow = DateTime.UtcNow;
+        var pendingRuns = await _db.Runs
+            .Include(r => r.Stops)
+            .Where(r => r.Status == "available"
+                     && r.RunnerId == null
+                     && r.ExpiresAt > utcNow
+                     && r.RunnerAlertedAt == null)
+            .ToListAsync();
+        if (pendingRuns.Count == 0) return 0;
+
+        var busyRunnerIds = (await _db.Runs.AsNoTracking()
+            .Where(r => r.RunnerId != null
+                     && (r.Status == "claimed" || r.Status == "in_progress" || r.Status == "delivering"))
+            .Select(r => r.RunnerId!.Value)
+            .Distinct()
+            .ToListAsync()).ToHashSet();
+
+        var runners = await _db.RunnerProfiles
+            .Include(rp => rp.Profile)
+            .Where(rp => rp.ApprovalStatus == "approved"
+                      && rp.Profile.Email != null
+                      && rp.Profile.Email != "")
+            .ToListAsync();
+        if (runners.Count == 0) return 0;
+
+        var targets = SelectEligibleRunnersForAlert(runners, pendingRuns, busyRunnerIds, utcNow);
+        if (targets.Count == 0) return 0;
+
+        var succeededRunIds = new HashSet<Guid>();
+        var failedRunIds = new HashSet<Guid>();
+        var sent = 0;
+        foreach (var (runner, run) in targets)
+        {
+            var (subject, body) = BuildNewRunAvailableEmail(runner.Profile.Name, run, run.Stops.Count);
+            if (await Send(runner.Profile.Email!, subject, body))
+            {
+                runner.LastRunAlertedAt = DateTime.UtcNow;
+                succeededRunIds.Add(run.Id);
+                sent++;
+            }
+            else
+            {
+                failedRunIds.Add(run.Id);
+            }
+        }
+
+        if (sent > 0)
+        {
+            var completedRunIds = ComputeCompletedAlertRunIds(succeededRunIds, failedRunIds);
+            var stamp = DateTime.UtcNow;
+            foreach (var run in pendingRuns)
+            {
+                if (completedRunIds.Contains(run.Id))
+                    run.RunnerAlertedAt = stamp;
+            }
+            await _db.SaveChangesAsync();
+        }
+
+        return sent;
     }
 
     /// <summary>

@@ -369,4 +369,55 @@ public class Pass48UberDispatchLoopTests
         var match = Assert.Single(candidates);
         Assert.Equal(optedInWaitlisted.Id, match.Id);
     }
+
+    [Fact]
+    public void ComputeCompletedAlertRunIds_excludes_runs_with_partial_send_failures()
+    {
+        var fullySucceeded = Guid.NewGuid();
+        var partiallyFailed = Guid.NewGuid();
+        var onlyFailed = Guid.NewGuid();
+
+        var completed = NotificationService.ComputeCompletedAlertRunIds(
+            new HashSet<Guid> { fullySucceeded, partiallyFailed },
+            new HashSet<Guid> { partiallyFailed, onlyFailed });
+
+        Assert.Contains(fullySucceeded, completed);
+        Assert.DoesNotContain(partiallyFailed, completed);
+        Assert.DoesNotContain(onlyFailed, completed);
+    }
+
+    [Fact]
+    public async Task TryReleaseClaimedRun_clears_RunnerAlertedAt_so_reopened_run_can_re_alert()
+    {
+        var opts = new DbContextOptionsBuilder<GoodSortDbContext>()
+            .UseInMemoryDatabase($"pass48-release-alert-{Guid.NewGuid():N}")
+            .Options;
+        await using var db = new GoodSortDbContext(opts);
+
+        var depot = new Depot { Name = "Depot", Address = "1 Depot Rd", Lat = -27.53, Lng = 153.01 };
+        db.Depots.Add(depot);
+        var run = new Run
+        {
+            DropPointId = depot.Id,
+            Status = "claimed",
+            RunnerId = Guid.NewGuid(),
+            ClaimedAt = DateTime.UtcNow.AddMinutes(-30),
+            LastBriefedAt = DateTime.UtcNow.AddMinutes(-20),
+            RunnerAlertedAt = DateTime.UtcNow.AddHours(-1),
+            AreaName = "Moorooka",
+            ExpiresAt = DateTime.UtcNow.AddHours(6),
+        };
+        db.Runs.Add(run);
+        await db.SaveChangesAsync();
+
+        var released = await StatusClaim.TryReleaseClaimedRun(
+            db, run.Id, "available", 3, 2400, 1, DateTime.UtcNow.AddHours(6));
+        Assert.True(released);
+
+        var updated = await db.Runs.AsNoTracking().FirstAsync(r => r.Id == run.Id);
+        Assert.Equal("available", updated.Status);
+        Assert.Null(updated.RunnerId);
+        Assert.Null(updated.LastBriefedAt);
+        Assert.Null(updated.RunnerAlertedAt);
+    }
 }

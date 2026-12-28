@@ -216,6 +216,7 @@ public static class StatusClaim
                     .SetProperty(r => r.RunnerId, (Guid?)null)
                     .SetProperty(r => r.ClaimedAt, (DateTime?)null)
                     .SetProperty(r => r.LastBriefedAt, (DateTime?)null)
+                    .SetProperty(r => r.RunnerAlertedAt, (DateTime?)null)
                     .SetProperty(r => r.PerContainerCents, perContainerCents)
                     .SetProperty(r => r.EstimatedPayoutCents, estimatedPayoutCents)
                     .SetProperty(r => r.PricingTier, pricingTier)
@@ -233,6 +234,7 @@ public static class StatusClaim
                 run.RunnerId = null;
                 run.ClaimedAt = null;
                 run.LastBriefedAt = null;
+                run.RunnerAlertedAt = null;
                 run.PerContainerCents = perContainerCents;
                 run.EstimatedPayoutCents = estimatedPayoutCents;
                 run.PricingTier = pricingTier;

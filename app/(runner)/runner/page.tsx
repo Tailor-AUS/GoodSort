@@ -43,6 +43,8 @@ export default function RunnerApp() {
   const [userLat, setUserLat] = useState(-27.4810);
   const [userLng, setUserLng] = useState(153.0230);
   const [hasRealLocation, setHasRealLocation] = useState(false);
+  const coordsRef = useRef({ lat: -27.4810, lng: 153.0230 });
+  const lastStateCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const heartbeatRef = useRef<NodeJS.Timeout>(undefined);
 
   const refreshData = useCallback(async () => {
@@ -85,19 +87,31 @@ export default function RunnerApp() {
     setLeaderboardData(boardData);
   }, [userLat, userLng]);
 
-  // Get user location
+  // Watch user location so transient timeouts do not disable heartbeats for the session.
+  // Throttle React state updates to avoid re-fetching marketplace runs on tiny GPS jitter.
   useEffect(() => {
-    if (typeof navigator !== "undefined" && navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          setUserLat(pos.coords.latitude);
-          setUserLng(pos.coords.longitude);
-          setHasRealLocation(true);
-        },
-        () => {}, // Use defaults on error
-        { enableHighAccuracy: false, timeout: 5000 }
-      );
-    }
+    if (typeof navigator === "undefined" || !navigator.geolocation) return;
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const nextLat = pos.coords.latitude;
+        const nextLng = pos.coords.longitude;
+        coordsRef.current = { lat: nextLat, lng: nextLng };
+        const prev = lastStateCoordsRef.current;
+        if (
+          !prev ||
+          Math.abs(nextLat - prev.lat) > 0.002 ||
+          Math.abs(nextLng - prev.lng) > 0.002
+        ) {
+          lastStateCoordsRef.current = { lat: nextLat, lng: nextLng };
+          setUserLat(nextLat);
+          setUserLng(nextLng);
+        }
+        setHasRealLocation(true);
+      },
+      () => {},
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
+    );
+    return () => navigator.geolocation.clearWatch(watchId);
   }, []);
 
   // Initial data load
@@ -110,17 +124,17 @@ export default function RunnerApp() {
   useEffect(() => {
     if (!user || !hasRunnerProfile || runnerApprovalStatus !== "approved" || !hasRealLocation) return;
     heartbeatRef.current = setInterval(() => {
-      sendHeartbeat(userLat, userLng, true).catch(() => {});
+      sendHeartbeat(coordsRef.current.lat, coordsRef.current.lng, true).catch(() => {});
     }, 60000);
 
     // Send initial heartbeat
-    sendHeartbeat(userLat, userLng, true).catch(() => {});
+    sendHeartbeat(coordsRef.current.lat, coordsRef.current.lng, true).catch(() => {});
 
     return () => {
       if (heartbeatRef.current) clearInterval(heartbeatRef.current);
-      sendHeartbeat(userLat, userLng, false).catch(() => {}); // Go offline
+      sendHeartbeat(coordsRef.current.lat, coordsRef.current.lng, false).catch(() => {}); // Go offline
     };
-  }, [user, hasRunnerProfile, runnerApprovalStatus, hasRealLocation, userLat, userLng]);
+  }, [user, hasRunnerProfile, runnerApprovalStatus, hasRealLocation]);
 
   // ── Marketplace Actions ──
 

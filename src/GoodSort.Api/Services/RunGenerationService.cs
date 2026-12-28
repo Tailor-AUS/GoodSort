@@ -173,7 +173,7 @@ public class RunGenerationService : BackgroundService
                     using var notifyScope = _services.CreateScope();
                     var notif = notifyScope.ServiceProvider.GetService<NotificationService>();
                     if (notif is not null)
-                        await notif.SendPendingNewRunAlertsAsync();
+                        await notif.SendPendingNewRunAlertsAsync(onDeferred: SignalWake);
                 }
                 catch (Exception ex)
                 {
@@ -270,6 +270,8 @@ public class RunGenerationService : BackgroundService
                 if (toRemove.Count == 0)
                 {
                     run.Status = run.EstimatedPayoutCents >= minPayoutCents ? "available" : "below_threshold";
+                    if (run.Status == "below_threshold")
+                        run.RunnerAlertedAt = null;
                     await db.SaveChangesAsync();
                     return false;
                 }
@@ -340,6 +342,8 @@ public class RunGenerationService : BackgroundService
                     run.PricingTier = repriced.PricingTier;
                     run.LastPricedAt = DateTime.UtcNow;
                     run.Status = run.EstimatedPayoutCents >= minPayoutCents ? "available" : "below_threshold";
+                    if (run.Status == "below_threshold")
+                        run.RunnerAlertedAt = null;
                 }
 
                 await db.SaveChangesAsync();
@@ -380,6 +384,7 @@ public class RunGenerationService : BackgroundService
             run.RunnerId = null;
             run.ClaimedAt = null;
             run.LastBriefedAt = null;
+            run.RunnerAlertedAt = null;
             if (run.ExpiresAt <= now)
             {
                 run.Status = "expired";
@@ -799,6 +804,7 @@ public class RunGenerationService : BackgroundService
             if (run.Status == "below_threshold" && run.EstimatedPayoutCents >= minPayoutCents)
             {
                 run.Status = "available";
+                run.RunnerAlertedAt = null;
             }
         }
 
