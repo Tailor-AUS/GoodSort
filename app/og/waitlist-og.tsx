@@ -1,17 +1,15 @@
-import { LIVE_VOLUME_THRESHOLD } from "@/lib/brisbane";
-
 export const OG_SIZE = { width: 1200, height: 630 };
 export const OG_ALT = "The Good Sort — scan first in Brisbane";
 
 export function waitlistOgElement(opts?: { suburb?: string }) {
   const suburb = opts?.suburb;
-  const kicker = suburb ? `${suburb} · scan first` : "Brisbane · scan first";
+  const kicker = suburb ? `${suburb} · on demand` : "Brisbane · on demand";
   const headline = suburb
     ? `Scan in ${suburb}`
     : "Scan, sort, skip the depot.";
   const body = suburb
-    ? `Scan for 8¢. About ${LIVE_VOLUME_THRESHOLD} containers unlock a driver trip to the refund point.`
-    : `Scan for 8¢. About ${LIVE_VOLUME_THRESHOLD} containers — one driver trip — and we collect.`;
+    ? `Scan for 8¢. Opt in when bags are full — nearby homes within 3 km pool for a local Runner.`
+    : `Scan for 8¢. Opt in when bags are full — no weekly bin schedule, no depot queue.`;
 
   return (
     <div
@@ -114,8 +112,8 @@ export function waitlistOgElement(opts?: { suburb?: string }) {
           [
             ["Scan", "#7c3aed"],
             ["8¢ credit", "#2563eb"],
-            ["Volume run", "#d97706"],
-            ["Refund point", "#15803d"],
+            ["3 km pool", "#d97706"],
+            ["Runner pickup", "#15803d"],
           ] as const
         ).map(([label, color], index) => (
           <div key={label} style={{ display: "flex", alignItems: "center", gap: 16 }}>

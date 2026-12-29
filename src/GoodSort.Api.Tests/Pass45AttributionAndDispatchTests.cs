@@ -204,4 +204,38 @@ public class Pass45AttributionAndDispatchTests : IClassFixture<Pass45Attribution
         Assert.Equal("14 Hamilton Rd, Moorooka QLD 4105", stopDetails[0].GetProperty("address").GetString());
         Assert.True(stopDetails[0].GetProperty("binIsOut").GetBoolean());
     }
+
+    [Fact]
+    public async Task AdminFunnel_returns_campaignSources_and_accepts_social_events()
+    {
+        var admin = await SignUpAdmin("admin@pass45.test");
+        var anon = _host.CreateClient();
+
+        foreach (var (name, path) in new[]
+        {
+            ("campaign_landed", "/c/instagram"),
+            ("campaign_landed", "/c/instagram"),
+            ("campaign_landed", "/c/ig-story"),
+            ("in_app_browser_detected", "/iab/instagram"),
+            ("story_card_generated", "/invite"),
+        })
+        {
+            var resp = await anon.PostAsJsonAsync("/api/growth/events", new
+            {
+                name,
+                suburb = "Moorooka",
+                path,
+            });
+            Assert.Equal(HttpStatusCode.Accepted, resp.StatusCode);
+        }
+
+        var funnel = await admin.GetFromJsonAsync<JsonElement>("/api/admin/funnel?days=30&suburb=Moorooka");
+        var events = funnel.GetProperty("events");
+        Assert.True(events.GetProperty("in_app_browser_detected").GetInt64() >= 1);
+        Assert.True(events.GetProperty("story_card_generated").GetInt64() >= 1);
+
+        var sources = funnel.GetProperty("campaignSources").EnumerateArray().ToList();
+        Assert.Contains(sources, s => s.GetProperty("source").GetString() == "instagram" && s.GetProperty("count").GetInt64() >= 2);
+        Assert.Contains(sources, s => s.GetProperty("source").GetString() == "ig-story" && s.GetProperty("count").GetInt64() >= 1);
+    }
 }

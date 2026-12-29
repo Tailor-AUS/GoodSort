@@ -12,6 +12,7 @@ import { streamGuideForMaterial } from "@/lib/marketplace";
 import { triggerNativeHaptic } from "@/lib/native-ios";
 import { PostScanSetup } from "@/app/components/shared/post-scan-setup";
 import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
+import { InAppBrowserBanner } from "@/app/components/shared/in-app-browser-banner";
 import { Logo } from "@/app/components/shared/logo";
 
 interface BinInfo {
@@ -1204,6 +1205,7 @@ function ScanPageContent() {
       <div className="fixed inset-0 flex flex-col z-50 text-white overflow-hidden" style={{ paddingTop: "env(safe-area-inset-top,0)", paddingBottom: "env(safe-area-inset-bottom,0)" }}>
         <GlassBackdrop />
         <div className="relative z-10 flex flex-col h-full max-w-md w-full mx-auto px-4 py-4">
+          <InAppBrowserBanner mode="login" className="mb-3 shrink-0" />
           <div className="rounded-[24px] liquid-glass px-5 py-4 mb-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-[19px] font-display font-extrabold text-white glass-text-shadow">
@@ -1368,6 +1370,14 @@ function ScanPageContent() {
         className="pointer-events-none absolute inset-x-0 bottom-0 h-52 z-10"
         style={{ background: "linear-gradient(0deg, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0.28) 58%, rgba(0,0,0,0) 100%)" }}
       />
+
+      {/* In-app social browser escape banner (IG / FB / TikTok) */}
+      <div
+        className="pointer-events-auto absolute inset-x-3 z-40 max-w-sm mx-auto"
+        style={{ top: "max(64px, calc(env(safe-area-inset-top, 12px) + 56px))" }}
+      >
+        <InAppBrowserBanner mode="scan" />
+      </div>
 
       {/* Shutter pulse flash on capture */}
       {shutterFlash && (
@@ -1651,6 +1661,7 @@ function Center({ children }: { children: React.ReactNode }) {
         <div className="flex justify-center mb-4">
           <Logo size="md" dark />
         </div>
+        <InAppBrowserBanner mode="scan" className="mb-3" />
         <div className="rounded-[28px] liquid-glass p-6 text-center">{children}</div>
       </div>
     </div>

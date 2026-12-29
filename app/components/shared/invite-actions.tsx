@@ -4,11 +4,15 @@ import { useState } from "react";
 import { CheckCircle, MessageCircle, Share2, Smartphone } from "lucide-react";
 import { smsShareUrl, whatsappShareUrl } from "@/lib/brisbane";
 import { track } from "@/lib/analytics";
+import { StoryCardButton } from "@/app/components/shared/story-card-button";
 
 type InviteActionsProps = {
   url: string;
   message: string;
   compact?: boolean;
+  suburb?: string | null;
+  containers?: number;
+  creditCents?: number;
 };
 
 async function copyInviteMessage(message: string) {
@@ -33,7 +37,7 @@ async function copyInviteMessage(message: string) {
   }
 }
 
-export function InviteActions({ url, message, compact }: InviteActionsProps) {
+export function InviteActions({ url, message, compact, suburb, containers, creditCents }: InviteActionsProps) {
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState(false);
 
@@ -86,6 +90,13 @@ export function InviteActions({ url, message, compact }: InviteActionsProps) {
       >
         {shared ? <><CheckCircle className="w-4 h-4" /> Shared</> : copied ? <><CheckCircle className="w-4 h-4" /> Copied</> : <><Share2 className="w-4 h-4" /> {compact ? "Share / copy" : "Share or copy link"}</>}
       </button>
+      <StoryCardButton
+        url={url}
+        suburb={suburb}
+        containers={containers}
+        creditCents={creditCents}
+        compact={compact}
+      />
     </div>
   );
 }

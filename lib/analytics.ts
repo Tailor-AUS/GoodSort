@@ -43,6 +43,8 @@ export const TRACKED_EVENTS = [
   "scan_barcode_ok",
   "onboard_viewed",
   "sort_dashboard_viewed",
+  "in_app_browser_detected",
+  "story_card_generated",
 ] as const;
 
 export type TrackedEvent = (typeof TRACKED_EVENTS)[number];

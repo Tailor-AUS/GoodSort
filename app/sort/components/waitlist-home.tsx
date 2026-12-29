@@ -682,7 +682,14 @@ export function WaitlistHome({
                     <p className="text-[12px] text-white/80 mb-3">
                       Earn 100 Good Sort Points when a neighbour joins plus 1 bonus point on every container they sort.
                     </p>
-                    <InviteActions url={inviteUrl} message={message} compact />
+                    <InviteActions
+                      url={inviteUrl}
+                      message={message}
+                      compact
+                      suburb={suburb ? titleSuburb(suburb) : null}
+                      containers={summary.totalContainers}
+                      creditCents={summary.totalCreditCents}
+                    />
                   </div>
                 )}
               </div>
@@ -1064,7 +1071,14 @@ export function WaitlistHome({
                       </button>
                     ) : (
                       <div className="mt-3">
-                        <InviteActions url={inviteUrl} message={message} compact />
+                        <InviteActions
+                      url={inviteUrl}
+                      message={message}
+                      compact
+                      suburb={suburb ? titleSuburb(suburb) : null}
+                      containers={summary.totalContainers}
+                      creditCents={summary.totalCreditCents}
+                    />
                       </div>
                     )}
                   </div>
