@@ -7,6 +7,7 @@ import { canonicalSuburb, residentialNeedsStreet, titleSuburb } from "@/lib/bris
 import { track } from "@/lib/analytics";
 import { AddressAutocomplete, geocodeAddress, hasStreetNumber } from "@/app/components/shared/address-autocomplete";
 import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
+import { InAppBrowserBanner } from "@/app/components/shared/in-app-browser-banner";
 import { Logo } from "@/app/components/shared/logo";
 
 export type PayoutMethodChoice = "payid" | "aba";
@@ -648,6 +649,7 @@ export function PostScanSetup({
         <div className="flex justify-center mb-4">
           <Logo size="md" dark />
         </div>
+        <InAppBrowserBanner mode="login" className="mb-3" />
         <div className="rounded-[28px] liquid-glass-light p-6 text-slate-900">
           <div className="text-center mb-5">
           <div className="w-14 h-14 bg-green-50 rounded-2xl flex items-center justify-center mx-auto mb-3">

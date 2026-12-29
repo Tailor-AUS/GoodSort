@@ -1141,24 +1141,16 @@ function ScanPageContent() {
     const combinedItems = sessionBatch.count + totalItems;
     void hasHousehold;
     return (
-      <>
-        <div
-          className="fixed inset-x-3 z-40 max-w-sm mx-auto"
-          style={{ top: "max(12px, env(safe-area-inset-top, 12px))" }}
-        >
-          <InAppBrowserBanner mode="login" />
-        </div>
-        <PostScanSetup
-          earnedCents={earnedCents}
-          totalItems={combinedItems}
-          binName={bin?.name ?? null}
-          isPublicBinScan={Boolean(binCode)}
-          onScanAnother={() => {
-            setSessionBatch({ count: 0, cents: 0, lastLabel: "", lastBag: "" });
-            retake();
-          }}
-        />
-      </>
+      <PostScanSetup
+        earnedCents={earnedCents}
+        totalItems={combinedItems}
+        binName={bin?.name ?? null}
+        isPublicBinScan={Boolean(binCode)}
+        onScanAnother={() => {
+          setSessionBatch({ count: 0, cents: 0, lastLabel: "", lastBag: "" });
+          retake();
+        }}
+      />
     );
   }
 
