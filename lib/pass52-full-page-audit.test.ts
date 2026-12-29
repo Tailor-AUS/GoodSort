@@ -83,7 +83,7 @@ describe("Pass 52 — full 21-page audit contrast, copy & AU privacy alignment",
 
     const layout = read("app/layout.tsx");
     const sw = read("public/sw.js");
-    assert.match(layout, /name="app-version"\s+content="20261112-qa-pass52"/);
-    assert.match(sw, /const SW_VERSION = "20261112-qa-pass52";/);
+    assert.match(layout, /name="app-version"\s+content="20261112-qa-pass54"/);
+    assert.match(sw, /const SW_VERSION = "20261112-qa-pass54";/);
   });
 });

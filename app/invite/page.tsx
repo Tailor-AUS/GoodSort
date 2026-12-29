@@ -179,7 +179,12 @@ export default function InvitePage() {
               : `${cluster.containers} container${cluster.containers === 1 ? "" : "s"} scanned in ${suburb ? titleSuburb(suburb) : "your suburb"}. Opted-in homes within 3 km pool automatically for a local Runner.`)}
           </p>
           <div className="mb-3">
-            <InviteActions url={inviteUrl} message={message} />
+            <InviteActions
+              url={inviteUrl}
+              message={message}
+              suburb={suburb ? titleSuburb(suburb) : null}
+              containers={network?.referredContainers ?? cluster.containers}
+            />
           </div>
           {needsAddress && (
             <Link

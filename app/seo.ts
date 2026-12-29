@@ -17,6 +17,22 @@ export const SOCIAL_IMAGE = {
   alt: "The Good Sort — four structured sorting totes in Brisbane for 8¢ container pickup",
 };
 
+export const RUNNER_SOCIAL_IMAGE = {
+  url: "/images/og-runner-brisbane.png",
+  width: 1200,
+  height: 630,
+  type: "image/png",
+  alt: "Drive on demand in Brisbane with The Good Sort — $20 min run, 2¢–4¢/can, 3 km pickup clusters",
+};
+
+export const GO_SOCIAL_IMAGE = {
+  url: "/images/og-go-hub.png",
+  width: 1200,
+  height: 630,
+  type: "image/png",
+  alt: "The Good Sort Brisbane — Scan, sort, skip the depot. 8¢ sorting credit at your door.",
+};
+
 export const seoKeywords = [
   "The Good Sort",
   "GoodSort",

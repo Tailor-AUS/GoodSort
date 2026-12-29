@@ -8,6 +8,7 @@ import { apiUrl, persistNextPathFromUrl, persistWaitlistFromUrl, sanitizeNextPat
 import { track } from "@/lib/analytics";
 import { Logo } from "@/app/components/shared/logo";
 import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
+import { InAppBrowserBanner } from "@/app/components/shared/in-app-browser-banner";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -62,6 +63,8 @@ export default function LoginPage() {
             <ArrowLeft className="w-4 h-4" /> Back
           </Link>
         </div>
+
+        <InAppBrowserBanner mode="login" className="mb-3" />
 
         <div className="rounded-[28px] liquid-glass p-6">
           <div className="text-center mb-6">

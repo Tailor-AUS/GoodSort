@@ -22,6 +22,7 @@ interface Funnel {
   orderedStages?: FunnelStage[];
   suburbs?: Array<{ suburb: string; totalEvents: number }>;
   dailyTrend?: Array<{ date: string; label: string; signups: number; scans: number }>;
+  campaignSources?: Array<{ source: string; count: number }>;
 }
 
 interface ActivityItem {
@@ -560,9 +561,45 @@ export default function AdminPage() {
               );
             })()}
 
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+            {/* Campaign & Social Sources */}
+            <div className="pt-3 mt-3 border-t border-slate-100 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Campaign &amp; Social Sources
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText("https://thegoodsort.org/go?utm_source=instagram").catch(() => {});
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-1 text-[11px] font-bold min-h-[32px]"
+                >
+                  <Copy className="w-3 h-3" />
+                  Copy IG Bio Link
+                </button>
+              </div>
+              {funnel.campaignSources && funnel.campaignSources.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {funnel.campaignSources.map((s) => (
+                    <span
+                      key={s.source}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-semibold text-emerald-900"
+                    >
+                      <span>{s.source}</span>
+                      <strong className="tabular-nums">{s.count}</strong>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500">
+                  Use <code>/go?utm_source=instagram</code> or <code>?src=st-lizzies</code> to track posts.
+                </p>
+              )}
+            </div>
+
+            <div className="pt-2 mt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
               <div className="text-[11px] text-slate-500">
-                Points Swap votes: <strong className="text-slate-900">{funnel.events?.points_swap_voted ?? 0}</strong> · Flyer prints: <strong className="text-slate-900">{funnel.events?.flyer_printed ?? 0}</strong>
+                Points Swap votes: <strong className="text-slate-900">{funnel.events?.points_swap_voted ?? 0}</strong> · Flyer prints: <strong className="text-slate-900">{funnel.events?.flyer_printed ?? 0}</strong> · Story cards: <strong className="text-slate-900">{funnel.events?.story_card_generated ?? 0}</strong> · In-app browser: <strong className="text-slate-900">{funnel.events?.in_app_browser_detected ?? 0}</strong>
               </div>
               <button
                 type="button"

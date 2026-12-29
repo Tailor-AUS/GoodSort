@@ -116,7 +116,7 @@ export function readStoredProfileId(): string | undefined {
   return undefined;
 }
 
-const PROD_API_URL = "https://api.livelyfield-64227152.eastasia.azurecontainerapps.io";
+const PROD_API_URL = "https://api.thegoodsort.org";
 
 function resolveApiBase(): string {
   if (API_URL) return API_URL;

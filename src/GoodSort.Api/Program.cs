@@ -1865,6 +1865,7 @@ var waitlistEvents = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     "points_swap_voted", "cash_payout_selected",
     "camera_denied", "scan_vision_ok", "scan_vision_empty", "scan_vision_error",
     "scan_barcode_ok", "onboard_viewed", "sort_dashboard_viewed",
+    "in_app_browser_detected", "story_card_generated",
 };
 app.MapPost("/api/growth/events", async (WaitlistEventRequest req, GoodSortDbContext db, ILoggerFactory logFactory) =>
 {
@@ -1988,6 +1989,18 @@ app.MapGet("/api/admin/funnel", async (int? days, string? suburb, GoodSortDbCont
         })
         .ToList();
 
+    var campaignSourcesRaw = await filteredQuery
+        .Where(e => e.Name == "campaign_landed" && e.Path != null && e.Path.StartsWith("/c/"))
+        .GroupBy(e => e.Path!)
+        .Select(g => new { Path = g.Key, Count = g.LongCount() })
+        .OrderByDescending(x => x.Count)
+        .Take(20)
+        .ToListAsync();
+
+    var campaignSources = campaignSourcesRaw
+        .Select(x => new { source = x.Path.Substring(3), count = x.Count })
+        .ToList();
+
     // Zero-fill so a step that never fired is visibly 0 rather than absent.
     return Results.Ok(new
     {
@@ -2002,6 +2015,7 @@ app.MapGet("/api/admin/funnel", async (int? days, string? suburb, GoodSortDbCont
         orderedStages,
         suburbs = suburbBreakdown,
         dailyTrend,
+        campaignSources,
     });
 })
     .RequireAuthorization(AuthHelpers.AdminPolicy);

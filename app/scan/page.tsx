@@ -12,6 +12,7 @@ import { streamGuideForMaterial } from "@/lib/marketplace";
 import { triggerNativeHaptic } from "@/lib/native-ios";
 import { PostScanSetup } from "@/app/components/shared/post-scan-setup";
 import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
+import { InAppBrowserBanner } from "@/app/components/shared/in-app-browser-banner";
 import { Logo } from "@/app/components/shared/logo";
 
 interface BinInfo {
@@ -1369,6 +1370,14 @@ function ScanPageContent() {
         style={{ background: "linear-gradient(0deg, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0.28) 58%, rgba(0,0,0,0) 100%)" }}
       />
 
+      {/* In-app social browser escape banner (IG / FB / TikTok) */}
+      <div
+        className="pointer-events-auto absolute inset-x-3 z-40 max-w-sm mx-auto"
+        style={{ top: "max(64px, calc(env(safe-area-inset-top, 12px) + 56px))" }}
+      >
+        <InAppBrowserBanner mode="scan" />
+      </div>
+
       {/* Shutter pulse flash on capture */}
       {shutterFlash && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-white z-30 animate-shutter-flash" />
@@ -1651,6 +1660,7 @@ function Center({ children }: { children: React.ReactNode }) {
         <div className="flex justify-center mb-4">
           <Logo size="md" dark />
         </div>
+        <InAppBrowserBanner mode="scan" className="mb-3" />
         <div className="rounded-[28px] liquid-glass p-6 text-center">{children}</div>
       </div>
     </div>
