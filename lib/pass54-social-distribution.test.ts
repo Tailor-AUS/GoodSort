@@ -91,6 +91,15 @@ describe("Pass 54 — Social & Instagram distribution kit", () => {
     const sitemap = read("app/sitemap.ts");
     assert.match(sitemap, /absoluteUrl\("\/go"\)/);
 
+    const authGuard = read("app/components/shared/auth-guard.tsx");
+    assert.match(authGuard, /"\/go"/);
+
+    const iabBanner = read("app/components/shared/in-app-browser-banner.tsx");
+    assert.match(iabBanner, /\$\{DISMISS_KEY\}_\$\{mode\}/);
+
+    const storyCard = read("lib/story-card.ts");
+    assert.match(storyCard, /cans scanned · 8¢ each/);
+
     const waitlistOg = read("app/og/waitlist-og.tsx");
     assert.doesNotMatch(waitlistOg, /driver trip|Volume run/i);
 

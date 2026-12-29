@@ -1141,16 +1141,24 @@ function ScanPageContent() {
     const combinedItems = sessionBatch.count + totalItems;
     void hasHousehold;
     return (
-      <PostScanSetup
-        earnedCents={earnedCents}
-        totalItems={combinedItems}
-        binName={bin?.name ?? null}
-        isPublicBinScan={Boolean(binCode)}
-        onScanAnother={() => {
-          setSessionBatch({ count: 0, cents: 0, lastLabel: "", lastBag: "" });
-          retake();
-        }}
-      />
+      <>
+        <div
+          className="fixed inset-x-3 z-40 max-w-sm mx-auto"
+          style={{ top: "max(12px, env(safe-area-inset-top, 12px))" }}
+        >
+          <InAppBrowserBanner mode="login" />
+        </div>
+        <PostScanSetup
+          earnedCents={earnedCents}
+          totalItems={combinedItems}
+          binName={bin?.name ?? null}
+          isPublicBinScan={Boolean(binCode)}
+          onScanAnother={() => {
+            setSessionBatch({ count: 0, cents: 0, lastLabel: "", lastBag: "" });
+            retake();
+          }}
+        />
+      </>
     );
   }
 
@@ -1205,6 +1213,7 @@ function ScanPageContent() {
       <div className="fixed inset-0 flex flex-col z-50 text-white overflow-hidden" style={{ paddingTop: "env(safe-area-inset-top,0)", paddingBottom: "env(safe-area-inset-bottom,0)" }}>
         <GlassBackdrop />
         <div className="relative z-10 flex flex-col h-full max-w-md w-full mx-auto px-4 py-4">
+          <InAppBrowserBanner mode="login" className="mb-3 shrink-0" />
           <div className="rounded-[24px] liquid-glass px-5 py-4 mb-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-[19px] font-display font-extrabold text-white glass-text-shadow">

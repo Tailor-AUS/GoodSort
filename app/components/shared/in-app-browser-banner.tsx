@@ -20,13 +20,15 @@ export function InAppBrowserBanner({
   const [intentUrl, setIntentUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const dismissKey = `${DISMISS_KEY}_${mode}`;
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const detected = detectInAppBrowser(window.navigator.userAgent || "");
     if (!detected.isInApp || !detected.appName) return;
 
     try {
-      if (sessionStorage.getItem(DISMISS_KEY) === "1") {
+      if (sessionStorage.getItem(dismissKey) === "1") {
         setDismissed(true);
         return;
       }
@@ -42,7 +44,7 @@ export function InAppBrowserBanner({
     if (detected.isAndroid) {
       setIntentUrl(buildAndroidChromeIntentUrl(window.location.href));
     }
-  }, []);
+  }, [dismissKey]);
 
   if (!info?.isInApp || !info.appName || dismissed) return null;
 
@@ -79,7 +81,7 @@ export function InAppBrowserBanner({
   function handleDismiss() {
     setDismissed(true);
     try {
-      sessionStorage.setItem(DISMISS_KEY, "1");
+      sessionStorage.setItem(dismissKey, "1");
     } catch {
       /* ignore */
     }

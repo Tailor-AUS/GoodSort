@@ -129,11 +129,13 @@ export async function renderStoryCardPng(opts: {
 
   // Stats pill
   const containers = opts.containers ?? 0;
-  const creditCents = opts.creditCents ?? 0;
+  const creditCents = opts.creditCents;
   const statLabel =
-    containers > 0
+    containers > 0 && typeof creditCents === "number" && creditCents > 0
       ? `${containers.toLocaleString()} cans · $${(creditCents / 100).toFixed(2)} credit`
-      : "8¢ sorting credit per eligible can";
+      : containers > 0
+        ? `${containers.toLocaleString()} cans scanned · 8¢ each`
+        : "8¢ sorting credit per eligible can";
 
   drawRoundedRect(ctx, 170, 520, 740, 88, 44);
   ctx.fillStyle = "rgba(16, 185, 129, 0.28)";
