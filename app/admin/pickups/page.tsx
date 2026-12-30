@@ -222,7 +222,7 @@ export default function AdminPickupsPage() {
   const econ = computeRunEconomics({
     containers: Number.isFinite(parsedContainers) ? parsedContainers : 0,
     courierDollars: Number.isFinite(parsedCourier) ? parsedCourier : 0,
-    sorterCents: data?.rateCard?.sorterCents ?? 8,
+    sorterCents: data?.rateCard?.sorterCents ?? 10,
     coexRefundCents: data?.rateCard?.coexRefundCents ?? 10,
     coexGrossCents: data?.rateCard?.coexGrossCents ?? 18.04,
   });
@@ -280,7 +280,7 @@ export default function AdminPickupsPage() {
                   <h2 className="text-[13px] font-bold text-slate-900">Courier / Uber Direct Break-Even &amp; Depot Economics</h2>
                 </div>
                 <span className="text-[11px] font-semibold text-slate-500">
-                  Sorter credit: {data.rateCard?.sorterCents ?? 8}¢/can · {data.rateCard?.crpActive ? "CRP Active (18.04¢)" : "Pre-CRP (10¢ refund)"}
+                  Sorter credit: {data.rateCard?.sorterCents ?? 10}¢/can · {data.rateCard?.crpActive ? "CRP Active (18.04¢)" : "Pre-CRP (10¢ refund)"}
                 </span>
               </div>
 
@@ -338,7 +338,7 @@ export default function AdminPickupsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
                 <div className={`rounded-lg border p-3 ${econ.preCrpNetDollars >= 0 ? "bg-emerald-50/70 border-emerald-200" : "bg-amber-50/70 border-amber-200"}`}>
-                  <p className="font-bold text-slate-900">Pre-CRP (10¢ refund − {data.rateCard?.sorterCents ?? 8}¢ = {econ.preCrpMarginPerCanCents}¢/can)</p>
+                  <p className="font-bold text-slate-900">Pre-CRP (10¢ refund − {data.rateCard?.sorterCents ?? 10}¢ = {econ.preCrpMarginPerCanCents}¢/can)</p>
                   <p className="text-slate-700 mt-0.5 tabular-nums">
                     Net after ${econ.courierDollars.toFixed(0)} courier:{" "}
                     <strong className={econ.preCrpNetDollars >= 0 ? "text-emerald-800" : "text-amber-800"}>
@@ -348,7 +348,7 @@ export default function AdminPickupsPage() {
                   </p>
                 </div>
                 <div className={`rounded-lg border p-3 ${econ.crpNetDollars >= 0 ? "bg-emerald-50/70 border-emerald-200" : "bg-amber-50/70 border-amber-200"}`}>
-                  <p className="font-bold text-slate-900">With CRP (18.04¢ − {data.rateCard?.sorterCents ?? 8}¢ = {econ.crpMarginPerCanCents}¢/can)</p>
+                  <p className="font-bold text-slate-900">With CRP (18.04¢ − {data.rateCard?.sorterCents ?? 10}¢ = {econ.crpMarginPerCanCents}¢/can)</p>
                   <p className="text-slate-700 mt-0.5 tabular-nums">
                     Net after ${econ.courierDollars.toFixed(0)} courier:{" "}
                     <strong className={econ.crpNetDollars >= 0 ? "text-emerald-800" : "text-amber-800"}>

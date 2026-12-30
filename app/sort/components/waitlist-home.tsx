@@ -1001,7 +1001,7 @@ export function WaitlistHome({
                               + 10 PTS
                             </p>
                             <p className="text-[11px] font-medium text-white/75">
-                              + {scan.refundCents || 8}¢
+                              + {scan.refundCents ?? 10}¢
                             </p>
                           </div>
                         </div>
