@@ -320,7 +320,7 @@ public class Pass43HardeningTests : IClassFixture<Pass43HardeningTests.Pass43Hos
                     Barcode = "9300675001113",
                     ContainerName = "Aluminium Can",
                     Material = "aluminium",
-                    RefundCents = 8,
+                    RefundCents = 10,
                     Status = "pending",
                 });
             }
@@ -391,10 +391,10 @@ public class Pass43HardeningTests : IClassFixture<Pass43HardeningTests.Pass43Hos
         {
             var db = scope.ServiceProvider.GetRequiredService<GoodSortDbContext>();
             var updatedSorter = await db.Profiles.AsNoTracking().FirstAsync(p => p.Id == sorter.ProfileId);
-            Assert.Equal(800, updatedSorter.ClearedCents);
+            Assert.Equal(1000, updatedSorter.ClearedCents);
             var ledger = await db.RunSettlementLedgers.AsNoTracking().FirstAsync(l => l.RunId == runId);
             Assert.Equal(0, ledger.RunnerPayoutCents);
-            Assert.Equal(800, ledger.HouseholdPayoutCents);
+            Assert.Equal(1000, ledger.HouseholdPayoutCents);
         }
     }
 

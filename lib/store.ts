@@ -177,7 +177,7 @@ export interface Depot {
 // ── Constants ──
 
 const CONTAINERS_PER_BAG = 150;
-export const SORTER_PAYOUT_CENTS = 8; // 8c sorting credit per container (household earns this)
+export const SORTER_PAYOUT_CENTS = 10; // 10c sorting credit per container (household earns this)
 export const RUNNER_PAYOUT_CENTS = 3; // 3c base runner payout per container (dynamic 2c-4c in PricingService)
 export const DRIVER_BASE_PAYOUT_CENTS = 0; // No base — pure per-container
 export const DRIVER_PER_CONTAINER_CENTS = RUNNER_PAYOUT_CENTS; // Aligned with PricingConfig.BaseCents (3c)

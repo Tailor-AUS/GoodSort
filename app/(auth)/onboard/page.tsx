@@ -594,14 +594,14 @@ export default function OnboardPage() {
       icon={type === "unit_complex" ? Building2 : Recycle}
       title={type === "unit_complex" ? "Your building" : resuming ? "Finish your street" : "Your street"}
       sub={type === "unit_complex"
-        ? "Whole-building bin-room pickups are phase 2. To earn 8¢/can yourself today (or join your building's anonymous syndicate), register as a residential address instead."
+        ? "Whole-building bin-room pickups are phase 2. To earn 10¢/can yourself today (or join your building's anonymous syndicate), register as a residential address instead."
         : resuming
           // Landing here with a household already means something is missing.
           // Saying so beats a blank form that looks like starting over.
           ? "You are already signed up — we just need your suburb before your scans count toward a run."
           : activeSuburb
             ? `Start scanning in ${activeSuburb}. Add your address now — payout details can wait until $20 cleared.`
-            : "Add your Brisbane address, then scan for 8¢. Payout details are optional until $20 cleared."}
+            : "Add your Brisbane address, then scan for 10¢. Payout details are optional until $20 cleared."}
     >
       <div className="space-y-3 mb-4">
         {type === "residential" && (
@@ -653,7 +653,7 @@ export default function OnboardPage() {
                   : "Multi-unit building detected"}
                 :
               </strong>{" "}
-              after setup you can join your building&apos;s anonymous collection syndicate so residents keep their own 8¢/can (your name &amp; unit stay private).
+              after setup you can join your building&apos;s anonymous collection syndicate so residents keep their own 10¢/can (your name &amp; unit stay private).
             </div>
           )}
         </div>

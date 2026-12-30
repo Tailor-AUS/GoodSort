@@ -10,8 +10,8 @@ public class HouseholdCreditTests
     {
         var owner = new Profile { Name = "Owner", PendingCents = 0, ClearedCents = 0 };
         var credit = HouseholdCredit.ApplyPickup([owner], [], 40);
-        Assert.Equal(320, credit);
-        Assert.Equal(320, owner.ClearedCents);
+        Assert.Equal(400, credit);
+        Assert.Equal(400, owner.ClearedCents);
         Assert.Equal(0, owner.PendingCents);
     }
 
@@ -20,12 +20,12 @@ public class HouseholdCreditTests
     {
         var owner = new Profile { Name = "Owner", PendingCents = 80, ClearedCents = 0 };
         var tenScans = Enumerable.Range(0, 10)
-            .Select(_ => new Scan { UserId = owner.Id, RefundCents = 8, Status = "pending" })
+            .Select(_ => new Scan { UserId = owner.Id, RefundCents = 10, Status = "pending" })
             .ToList();
 
         var credit = HouseholdCredit.ApplyPickup([owner], tenScans, 40);
-        Assert.Equal(320, credit);
-        Assert.Equal(320, owner.ClearedCents);
+        Assert.Equal(400, credit);
+        Assert.Equal(400, owner.ClearedCents);
         Assert.Equal(0, owner.PendingCents);
         Assert.All(tenScans, s => Assert.Equal("settled", s.Status));
     }

@@ -8,7 +8,7 @@ import { SITE_URL, SOCIAL_IMAGE } from "@/app/seo";
 const PATH = "/guides/containers-for-change-brisbane";
 const TITLE = "Containers for Change in Brisbane";
 const DESCRIPTION =
-  "Eligible drink containers in Queensland are worth 10¢ at a refund point. Scan them at home with The Good Sort for an 8¢ sorting credit, then opt in whenever your bags are full — nearby homes within 3 km pool automatically for a local Runner.";
+  "Eligible drink containers in Queensland are worth 10¢ at a refund point. Scan them at home with The Good Sort for a 10¢ sorting credit, then opt in whenever your bags are full — nearby homes within 3 km pool automatically for a local Runner.";
 
 export const metadata: Metadata = {
   title: TITLE,
@@ -34,7 +34,7 @@ export const metadata: Metadata = {
 const faq = [
   {
     q: "Is The Good Sort the 10¢ Containers for Change refund?",
-    a: "No. The scheme pays 10¢ when an eligible container is presented at a refund point. The Good Sort pays an 8¢ sorting credit after pickup and depot verification. We are not a Containers for Change refund point.",
+    a: "No. The scheme pays 10¢ when an eligible container is presented at a refund point. The Good Sort pays a 10¢ sorting credit after pickup and depot verification. We are not a Containers for Change refund point.",
   },
   {
     q: "Can I start if nobody else in my suburb has scanned yet?",
@@ -46,11 +46,11 @@ const faq = [
   },
   {
     q: "Why do I scan containers at home instead of dropping off an unsorted bag?",
-    a: "Scanning does two things: it builds the 3 km local pickup pool that dispatches a Runner when homes opt in, and it tracks your individual 8¢ household sorting credit against your tagged bags before depot verification.",
+    a: "Scanning does two things: it builds the 3 km local pickup pool that dispatches a Runner when homes opt in, and it tracks your individual 10¢ household sorting credit against your tagged bags before depot verification.",
   },
   {
     q: "How is The Good Sort different from a body-corporate or apartment bin-room bag collection?",
-    a: "With most building bag collections, the 10¢ refund goes to the body corporate fund rather than the resident who bought the drinks. With The Good Sort, residents keep their own 8¢/container — either individually or by pooling kerb pickups with neighbours through an anonymous Building Syndicate (your name and unit number stay private).",
+    a: "With most building bag collections, the 10¢ refund goes to the body corporate fund rather than the resident who bought the drinks. With The Good Sort, residents keep their own 10¢/container — either individually or by pooling kerb pickups with neighbours through an anonymous Building Syndicate (your name and unit number stay private).",
   },
 ];
 
@@ -95,7 +95,7 @@ export default function ContainersForChangeBrisbanePage() {
         The 10¢ is real. The Saturday queue is why it goes unclaimed.
       </p>
       <p className="text-[16px] text-slate-700 leading-relaxed mb-8">
-        The Good Sort is the at-home, on-demand version. Scan a container, earn an 8¢ sorting
+        The Good Sort is the at-home, on-demand version. Scan a container, earn a 10¢ sorting
         credit, sort into your own bags, and tap Request Pickup whenever you&apos;re ready —
         no weekly bin schedule. Nearby opted-in homes within 3 km pool automatically across
         suburb borders once combined Runner payout reaches $20.
@@ -120,7 +120,7 @@ export default function ContainersForChangeBrisbanePage() {
       </p>
       <p className="text-[15px] text-slate-600 leading-relaxed">
         That scheme refund is paid at an approved refund point when containers
-        are presented. Your 8¢ on The Good Sort is a private sorting credit —
+        are presented. Your 10¢ on The Good Sort is a private sorting credit —
         pending until an on-demand pickup run is collected and the containers are verified
         at the depot. This site is not an approved refund point.
       </p>
@@ -130,12 +130,12 @@ export default function ContainersForChangeBrisbanePage() {
       </h2>
       <ol className="list-decimal pl-5 text-[15px] text-slate-600 space-y-3">
         <li>Open the scanner and photograph or barcode-scan one eligible can, bottle, popper, or QLD wine/spirit glass bottle.</li>
-        <li>Confirm the material. An eligible container credits 8¢, pending.</li>
+        <li>Confirm the material. An eligible container credits 10¢, pending.</li>
         <li>Add your email and Brisbane address so your scans count toward a suburb run (PayID or bank details can be added anytime before $20 cleared).</li>
         <li>Sort into four household bags at home: <strong>Aluminium cans (ALU)</strong>, <strong>Clear plastic bottles (CLR)</strong>, <strong>Coloured plastic &amp; poppers (COL)</strong>, and <strong>Glass bottles (GLS)</strong>.</li>
       </ol>
       <p className="text-[15px] text-slate-600 leading-relaxed mt-4">
-        Use any sturdy household bags you already have — you do not wait for a wheelie bin to be delivered, and you do not need neighbours signed up before your first scan. Live in an apartment? Join with your unit address to connect with an anonymous Building Syndicate so residents keep their own 8¢/can instead of donating it to body corporate.
+        Use any sturdy household bags you already have — you do not wait for a wheelie bin to be delivered, and you do not need neighbours signed up before your first scan. Live in an apartment? Join with your unit address to connect with an anonymous Building Syndicate so residents keep their own 10¢/can instead of donating it to body corporate.
       </p>
 
       <h2 className="text-xl font-display font-extrabold text-slate-900 mt-12 mb-3">
@@ -145,7 +145,7 @@ export default function ContainersForChangeBrisbanePage() {
         There is no fixed weekly bin night. Tap Request Pickup in the app whenever your
         sorted bags are full. Opted-in homes within 3 km pool across suburb borders and
         auto-dispatch to local Runners as soon as estimated Runner payout crosses the $20
-        minimum (separate from your 8¢ household sorting credit). Until a Runner claims
+        minimum (separate from your 10¢ household sorting credit). Until a Runner claims
         your run, keep your bags indoors. City-wide totals never unlock a run.
       </p>
       <p className="text-[15px] text-slate-600 leading-relaxed">

@@ -16,7 +16,7 @@ export async function generateMetadata({
   const { suburb } = await params;
   const found = BRISBANE_SUBURBS.find((s) => s.slug === suburb);
   if (!found) return { title: "Brisbane" };
-  const description = `Scan eligible containers in ${found.name}. Earn 8¢ each. Opt in when your bags are full — nearby homes within 3 km pool automatically for a local Runner.`;
+  const description = `Scan eligible containers in ${found.name}. Earn 10¢ each. Opt in when your bags are full — nearby homes within 3 km pool automatically for a local Runner.`;
   return {
     title: `${found.name} — start scanning`,
     description,

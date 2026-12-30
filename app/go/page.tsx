@@ -26,7 +26,7 @@ export default function GoHubPage() {
             <Logo size="md" dark />
           </div>
           <h1 className="text-2xl font-display font-extrabold text-white glass-text-shadow">
-            Brisbane · 8¢ at your door
+            Brisbane · 10¢ at your door
           </h1>
           <p className="text-[13px] text-white/90 mt-1 glass-text-shadow">
             Opt in when your bags are full — no weekly bin schedule.
@@ -40,7 +40,7 @@ export default function GoHubPage() {
           >
             <div className="min-w-0">
               <p className="text-[15px] font-display font-extrabold text-slate-950 truncate">
-                Scan a container · earn 8¢
+                Scan a container · earn 10¢
               </p>
               <p className="text-[12px] font-medium text-slate-700 truncate">
                 Cans, bottles &amp; QLD wine/spirit glass
@@ -87,7 +87,7 @@ export default function GoHubPage() {
               <Building2 className="w-5 h-5 text-white shrink-0" />
               <div className="min-w-0">
                 <p className="text-[14px] font-bold text-white truncate">Apartment &amp; unit syndicates</p>
-                <p className="text-[11px] text-white/80 truncate">Keep your own 8¢/can anonymously</p>
+                <p className="text-[11px] text-white/80 truncate">Keep your own 10¢/can anonymously</p>
               </div>
             </div>
             <ChevronRight className="w-4 h-4 text-white/75 shrink-0" />
@@ -107,7 +107,7 @@ export default function GoHubPage() {
         </div>
 
         <p className="text-[11px] text-white/80 text-center leading-relaxed glass-text-shadow pt-2">
-          8¢ private sorting credit paid after pickup &amp; depot verification · Tailor Intelligence Pty Ltd (ABN 13 688 827 572).{" "}
+          10¢ private sorting credit paid after pickup &amp; depot verification · Tailor Intelligence Pty Ltd (ABN 13 688 827 572).{" "}
           <Link href="/terms" className="underline text-white">Terms</Link>
           {" · "}
           <Link href="/privacy" className="underline text-white">Privacy</Link>

@@ -190,7 +190,7 @@ public class Pass45AttributionAndDispatchTests : IClassFixture<Pass45Attribution
         Assert.Contains(depots, d => (d.GetProperty("address").GetString() ?? "").Contains("993 Fairfield Rd"));
 
         var rateCard = pickups.GetProperty("rateCard");
-        Assert.Equal(8, rateCard.GetProperty("sorterCents").GetInt32());
+        Assert.Equal(10, rateCard.GetProperty("sorterCents").GetInt32());
         Assert.Equal(10, rateCard.GetProperty("coexRefundCents").GetInt32());
         Assert.False(rateCard.GetProperty("crpActive").GetBoolean());
 

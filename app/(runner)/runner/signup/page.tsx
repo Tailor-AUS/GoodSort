@@ -337,7 +337,7 @@ export default function RunnerSignupPage() {
           </div>
           <h1 className="text-2xl font-display font-extrabold text-white glass-text-shadow mb-1">Drive on demand</h1>
           <p className="text-[13px] text-white/85 leading-relaxed mb-4">
-            No fixed shifts or weekly bin schedules. Claim dense 3 km Brisbane pickup runs whenever you&apos;re free, scan QR bags from the kerb, and drop at a COEX depot. <strong>$20 min run · 2¢–4¢/can</strong> — separate from the household 8¢ sorting credit.
+            No fixed shifts or weekly bin schedules. Claim dense 3 km Brisbane pickup runs whenever you&apos;re free, scan QR bags from the kerb, and drop at a COEX depot. <strong>$20 min run · 2¢–4¢/can</strong> — separate from the household 10¢ sorting credit.
           </p>
 
           {/* Live Brisbane Demand & Dynamic Surge Strip */}

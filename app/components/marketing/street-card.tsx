@@ -94,20 +94,20 @@ export function StreetCard({ suburb, slug }: { suburb: string; slug: string }) {
                   <Logo size="sm" />
                 </div>
                 <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-900 whitespace-nowrap shrink-0">
-                  8¢ / Can
+                  10¢ / Can
                 </span>
               </div>
               <p className="font-display text-[18px] font-extrabold leading-tight text-slate-950">
                 Scan, sort,<br />skip the depot.
               </p>
               <p className="mt-1.5 text-[12px] leading-snug text-slate-600">
-                Scan cans, bottles &amp; QLD wine/spirit glass for 8¢. We collect from your kerb — no depot trip.
+                Scan cans, bottles &amp; QLD wine/spirit glass for 10¢. We collect from your kerb — no depot trip.
               </p>
               <p className="mt-1.5 text-[11px] font-semibold text-violet-800">
                 Starting in {suburb} · thegoodsort.org
               </p>
               <p className="mt-1 text-[9px] leading-snug text-slate-400">
-                8¢ sorting credit paid after pickup and depot verification.
+                10¢ sorting credit paid after pickup and depot verification.
               </p>
             </div>
             {qr ? (

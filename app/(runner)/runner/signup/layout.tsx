@@ -4,7 +4,7 @@ import { RUNNER_SOCIAL_IMAGE, SITE_NAME } from "@/app/seo";
 export const metadata: Metadata = {
   title: "Drive as a Brisbane Runner",
   description:
-    "Claim dense 3 km Brisbane pickup runs whenever you're free. $20 min run · 2¢–4¢/can, separate from the household 8¢ sorting credit.",
+    "Claim dense 3 km Brisbane pickup runs whenever you're free. $20 min run · 2¢–4¢/can, separate from the household 10¢ sorting credit.",
   alternates: { canonical: "/runner/signup" },
   openGraph: {
     title: "Drive on demand in Brisbane | The Good Sort",

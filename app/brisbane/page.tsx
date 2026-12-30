@@ -9,7 +9,7 @@ import { GlassBackdrop } from "@/app/components/shared/glass-backdrop";
 export const metadata: Metadata = {
   title: "Brisbane suburbs",
   description:
-    "Scan eligible containers in your Brisbane suburb. Earn 8¢ each. Opt in when your bags are full — nearby homes within 3 km pool automatically for a local Runner.",
+    "Scan eligible containers in your Brisbane suburb. Earn 10¢ each. Opt in when your bags are full — nearby homes within 3 km pool automatically for a local Runner.",
   alternates: { canonical: "/brisbane" },
 };
 

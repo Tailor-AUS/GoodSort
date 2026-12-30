@@ -23,7 +23,7 @@ namespace GoodSort.Api.Tests;
 ///    last-captain rejection blocked; re-approving an approved member emits zero duplicate system rows.
 /// 4. SingletonLease.TryAcquire returns false cleanly on an active held lease without throwing.
 /// 5. StatusClaim.TryReleaseClaimedRun refuses releasing a run already in_progress.
-/// 6. COEX 1 July 2026 SEQ rate card (8.04c handling / 18.04c gross / +7.04c net margin) across
+/// 6. COEX 1 July 2026 SEQ rate card (8.04c handling / 18.04c gross / +5.04c net margin) across
 ///    CrpSettlement, /api/marketplace/overview, and /api/admin/crp-ledger.
 /// </summary>
 public class Pass42HardeningTests : IClassFixture<Pass42HardeningTests.Pass42Host>
@@ -271,6 +271,6 @@ public class Pass42HardeningTests : IClassFixture<Pass42HardeningTests.Pass42Hos
         Assert.Equal(10.00m, adminCard.GetProperty("coexRefundCents").GetDecimal());
         Assert.Equal(8.04m, adminCard.GetProperty("coexHandlingFeeCents").GetDecimal());
         Assert.Equal(18.04m, adminCard.GetProperty("coexGrossCents").GetDecimal());
-        Assert.Equal(7.04m, adminCard.GetProperty("netMarginDirectCents").GetDecimal());
+        Assert.Equal(5.04m, adminCard.GetProperty("netMarginDirectCents").GetDecimal());
     }
 }

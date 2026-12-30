@@ -39,7 +39,7 @@ export function StoryCardButton({
           await navigator.share({
             files: [file],
             title: "The Good Sort",
-            text: "Scan cans at home for 8¢ in Brisbane — thegoodsort.org",
+            text: "Scan cans at home for 10¢ in Brisbane — thegoodsort.org",
           });
           setStatus("Story card shared");
           setTimeout(() => setStatus(null), 2600);

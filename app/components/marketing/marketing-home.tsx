@@ -175,7 +175,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
               <div className="text-center mb-6">
                 <div className="flex justify-center mb-4"><Logo size="md" dark /></div>
                 <h1 className="text-2xl font-display font-extrabold text-white glass-text-shadow mb-2">Start scanning today</h1>
-                <p className="text-white/85 text-[13px]">Your email. Then your address &amp; payout details. Scan for 8¢ and tap Request Pickup whenever your bags are full — no weekly bin schedule.</p>
+                <p className="text-white/85 text-[13px]">Your email. Then your address &amp; payout details. Scan for 10¢ and tap Request Pickup whenever your bags are full — no weekly bin schedule.</p>
               </div>
               <input type="email" aria-label="Email address" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com"
                 onFocus={(e) => setTimeout(() => e.target.scrollIntoView({ behavior: "smooth", block: "center" }), 300)}
@@ -357,12 +357,12 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
         <div className="relative z-10 w-full max-w-3xl mx-auto px-5 sm:px-8 pt-3 pb-7 sm:pt-5 sm:pb-9 my-auto text-center">
           <div className="inline-flex items-center gap-2 liquid-glass-pill text-white text-[12px] font-semibold px-3.5 py-1.5 rounded-full mb-4">
             <MapPin className="w-3.5 h-3.5 text-emerald-300" />
-            <span>{suburbName ? `${suburbName} · 8¢ at your door` : "Brisbane · 8¢ at your door"}</span>
+            <span>{suburbName ? `${suburbName} · 10¢ at your door` : "Brisbane · 10¢ at your door"}</span>
           </div>
 
           {inviteFrom && (
             <p className="max-w-xl mx-auto mb-5 text-[14px] font-semibold text-white liquid-glass-emerald rounded-2xl px-4 py-3">
-              {inviteFrom.name} invited you{suburbName ? ` to scan in ${suburbName}` : ""}. Join and scan for 8¢ — tap Request Pickup whenever your bags are full (no weekly bins).
+              {inviteFrom.name} invited you{suburbName ? ` to scan in ${suburbName}` : ""}. Join and scan for 10¢ — tap Request Pickup whenever your bags are full (no weekly bins).
             </p>
           )}
 
@@ -370,7 +370,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
             Scan, sort, skip the depot.
           </h1>
           <p className="text-white text-[16px] sm:text-[19px] font-medium leading-relaxed max-w-xl mx-auto mb-6 glass-text-shadow">
-            Scan a can, earn 8¢. Opt in when your bags are full — no weekly bin schedule, no depot queue.
+            Scan a can, earn 10¢. Opt in when your bags are full — no weekly bin schedule, no depot queue.
           </p>
 
           {/* Primary Liquid Glass Scan Action Capsule (bright milky glass for WCAG AAA legibility over sunlit sky) */}
@@ -382,7 +382,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
             >
               <div className="min-w-0">
                 <p className="text-[15px] sm:text-[16px] font-display font-extrabold text-slate-950 truncate">
-                  Scan a container · earn 8¢
+                  Scan a container · earn 10¢
                 </p>
                 <p className="text-[12px] font-medium text-slate-700 truncate">
                   Moorooka, Annerley, Tarragindi &amp; Brisbane
@@ -419,7 +419,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
           )}
 
           <p className="text-white/95 text-[12px] max-w-md mx-auto glass-text-shadow">
-            An 8¢ sorting credit paid after pickup and depot verification (including QLD wine &amp; spirit glass bottles).{" "}
+            A 10¢ sorting credit paid after pickup and depot verification (including QLD wine &amp; spirit glass bottles).{" "}
             <a href="#how-it-works" onClick={scrollToHowItWorks} className="underline font-semibold text-white hover:text-emerald-200">How it works</a>.
           </p>
 
@@ -443,9 +443,9 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
                   : (scanned ?? 0) > 0
                     ? `${scanned?.toLocaleString()} container${scanned === 1 ? "" : "s"} pending in ${place} — tap Request Pickup when ready to pool within 3 km.`
                     : placeIsLive
-                      ? `${place} is active — scan containers for 8¢ and tap Request Pickup whenever your bags are full.`
+                      ? `${place} is active — scan containers for 10¢ and tap Request Pickup whenever your bags are full.`
                       : placeHouseholds > 0
-                        ? `${placeHouseholds.toLocaleString()} home${placeHouseholds === 1 ? "" : "s"} joined in ${place} — scan for 8¢ and tap Request Pickup when full to pool within 3 km.`
+                        ? `${placeHouseholds.toLocaleString()} home${placeHouseholds === 1 ? "" : "s"} joined in ${place} — scan for 10¢ and tap Request Pickup when full to pool within 3 km.`
                         : `Be the first to scan in ${place} — tap Request Pickup when full to pool within 3 km.`}
               </p>
               <div className="mt-3">
@@ -534,7 +534,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
               About a third of eligible containers in Queensland never reach a refund point. People are recycling. They are not driving to a depot for 10¢ a bottle.
             </p>
             <div className="grid grid-cols-3 gap-3 max-w-xs mx-auto">
-              <MiniStat value="8¢" label="your credit" />
+              <MiniStat value="10¢" label="your credit" />
               <MiniStat value="+100" label="invite pts" />
               <MiniStat value="scan" label="the habit" />
             </div>
@@ -553,7 +553,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
             <div className="space-y-9">
               <StepRow icon={<Home className="w-5 h-5" />} color="from-slate-800 to-slate-950" num={1}
                 title="Scan a container"
-                body="Point your camera at a can, plastic bottle, popper, or QLD wine/spirit glass bottle (150mL–3L). 8¢ pending, straight away."
+                body="Point your camera at a can, plastic bottle, popper, or QLD wine/spirit glass bottle (150mL–3L). 10¢ pending, straight away."
                 tag="Scan first" tagColor="bg-slate-100 text-slate-700" />
               <StepRow icon={<Recycle className="w-5 h-5" />} color="from-emerald-600 to-teal-700" num={2}
                 title="Sort into your own bags"
@@ -564,9 +564,9 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
                 body="No weekly bin schedule. Tap Request Pickup whenever your bags are full — nearby opted-in homes within 3 km pool automatically for a local Runner."
                 tag="On-demand · 3 km pool" tagColor="bg-slate-100 text-slate-700" />
               <StepRow icon={<Banknote className="w-5 h-5" />} color="from-emerald-500 to-emerald-700" num={4}
-                title="Get paid 8¢/can — plus Good Sort Points"
+                title="Get paid 10¢/can — plus Good Sort Points"
                 body="Credits clear to PayID or bank from $20 after depot verification. Share your link to earn 100 Good Sort Points when a neighbour joins plus 1 point/can (non-cash points track street rank and unlock community rewards)."
-                tag="8¢ credit + Good Sort Points" tagColor="bg-emerald-50 text-emerald-800" />
+                tag="10¢ credit + Good Sort Points" tagColor="bg-emerald-50 text-emerald-800" />
             </div>
           </div>
         </div>
@@ -609,7 +609,7 @@ export function MarketingHome({ suburbName }: { suburbName?: string }) {
             Start scanning in your suburb
           </h2>
           <p className="text-slate-500 text-[14px] mb-8">
-            Scan cans for 8¢, sort at home, and request pickup whenever your bags are full.
+            Scan cans for 10¢, sort at home, and request pickup whenever your bags are full.
           </p>
           <GreenButton onClick={() => { track("waitlist_cta", { suburb: place }); router.push("/scan"); }}>
             Scan a container <ChevronRight className="w-5 h-5 inline ml-1" />

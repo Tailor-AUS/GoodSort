@@ -1007,7 +1007,7 @@ function ScanPageContent() {
               <p className="text-[14px] font-bold text-slate-950 truncate">{pendingBarcodePreview.name}</p>
               {pendingBarcodePreview.status === "eligible" ? (
                 <span className="rounded-full bg-emerald-100 text-emerald-900 px-2.5 py-0.5 text-[11px] font-extrabold shrink-0">
-                  +8¢
+                  +10¢
                 </span>
               ) : pendingBarcodePreview.status === "ineligible" ? (
                 <span className="rounded-full bg-amber-100 text-amber-900 px-2.5 py-0.5 text-[11px] font-extrabold shrink-0">
@@ -1031,15 +1031,15 @@ function ScanPageContent() {
           </div>
           <p className="text-white/85 text-[13px] mb-5 leading-relaxed">
             {pendingBarcodePreview.status === "eligible"
-              ? "Your barcode scan is ready. Enter your email to bank your 8¢ sorting credit — next we'll ask where to collect."
+              ? "Your barcode scan is ready. Enter your email to bank your 10¢ sorting credit — next we'll ask where to collect."
               : pendingBarcodePreview.status === "ineligible"
-              ? "This item doesn't qualify for a QLD 8¢ credit. Tap Back to scanner for another item, or sign in to start tracking eligible bags."
+              ? "This item doesn't qualify for a QLD 10¢ credit. Tap Back to scanner for another item, or sign in to start tracking eligible bags."
               : "Enter your email to sign in and save, or go back and snap a quick Photo AI scan to check eligibility & bag colour."}
           </p>
         </>
       ) : (
         <p className="text-white/85 text-[13px] mb-6 leading-relaxed">
-          Your photo is ready. Enter your email to save your 8¢ sorting credit — next we&apos;ll ask where to collect and pay you.
+          Your photo is ready. Enter your email to save your 10¢ sorting credit — next we&apos;ll ask where to collect and pay you.
         </p>
       )}
       <input type="email" aria-label="Email address" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com"
@@ -1258,7 +1258,7 @@ function ScanPageContent() {
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-[14px] text-slate-950 font-bold truncate">{item.name}</p>
-                        <p className="text-[12px] text-slate-600">{isBonusRate ? "Bonus sorting rate" : "8c each"} &middot; sort into your own bags today</p>
+                        <p className="text-[12px] text-slate-600">{isBonusRate ? "Bonus sorting rate" : "10c each"} &middot; sort into your own bags today</p>
                         <span className={`inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${bagGuide.badgeBg} ${bagGuide.badgeText}`}>
                           Put in {bagGuide.bagName} &middot; {bagGuide.shortLabel} (GSB-{bagGuide.codePrefix})
                         </span>
@@ -1491,7 +1491,7 @@ function ScanPageContent() {
             </div>
             <div>
               <h1 className="text-[18px] font-display font-extrabold text-white glass-text-shadow">
-                {cameraDenied ? "Camera blocked — upload or type barcode" : "Scan a container · earn 8¢"}
+                {cameraDenied ? "Camera blocked — upload or type barcode" : "Scan a container · earn 10¢"}
               </h1>
               <p className="text-[12px] text-white/85 mt-1 leading-relaxed">
                 {scanMode === "barcode"

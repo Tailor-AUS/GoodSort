@@ -118,8 +118,8 @@ public class ActivationPathTests : IClassFixture<ActivationPathTests.Host>
         var after = await Profile(m);
         Assert.Equal(1, after.GetProperty("totalContainers").GetInt32());
 
-        // Every domestic scan credits the 8c household sorting rate.
-        Assert.Equal(8, HouseholdCredit.CentsPerContainer);
+        // Every domestic scan credits the 10c household sorting rate.
+        Assert.Equal(10, HouseholdCredit.CentsPerContainer);
         Assert.Equal(HouseholdCredit.CentsPerContainer, after.GetProperty("pendingCents").GetInt32());
     }
 
