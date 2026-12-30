@@ -8,8 +8,8 @@ export function waitlistOgElement(opts?: { suburb?: string }) {
     ? `Scan in ${suburb}`
     : "Scan, sort, skip the depot.";
   const body = suburb
-    ? `Scan for 8¢. Opt in when bags are full — nearby homes within 3 km pool for a local Runner.`
-    : `Scan for 8¢. Opt in when bags are full — no weekly bin schedule, no depot queue.`;
+    ? `Scan for 10¢. Opt in when bags are full — nearby homes within 3 km pool for a local Runner.`
+    : `Scan for 10¢. Opt in when bags are full — no weekly bin schedule, no depot queue.`;
 
   return (
     <div
@@ -111,7 +111,7 @@ export function waitlistOgElement(opts?: { suburb?: string }) {
         {(
           [
             ["Scan", "#7c3aed"],
-            ["8¢ credit", "#2563eb"],
+            ["10¢ credit", "#2563eb"],
             ["3 km pool", "#d97706"],
             ["Runner pickup", "#15803d"],
           ] as const

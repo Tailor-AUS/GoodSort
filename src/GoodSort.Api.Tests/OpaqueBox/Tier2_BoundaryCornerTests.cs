@@ -114,7 +114,7 @@ public class Tier2_BoundaryCornerTests : IClassFixture<OpaqueBoxHost>
     {
         var cents = LaunchBonus.CentsForContainerAt(50, 50);
         Assert.Equal(HouseholdCredit.CentsPerContainer, cents);
-        Assert.Equal(8, cents);
+        Assert.Equal(10, cents);
     }
 
     // =========================================================================
@@ -801,7 +801,7 @@ public class Tier2_BoundaryCornerTests : IClassFixture<OpaqueBoxHost>
 
         var prof = await _host.GetProfileAsync(client, profileId);
         Assert.Equal(2, prof.GetProperty("totalContainers").GetInt32());
-        Assert.Equal(16, prof.GetProperty("pendingCents").GetInt32());
+        Assert.Equal(20, prof.GetProperty("pendingCents").GetInt32());
     }
 
     // =========================================================================

@@ -22,14 +22,14 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
     const coke = lookupLocal("9300675001113");
     assert.ok(coke, "9300675001113 must resolve locally");
     assert.equal(coke.material, "aluminium");
-    assert.equal(coke.refund_cents, 8);
+    assert.equal(coke.refund_cents, 10);
 
     assert.equal(classifyMaterialFromOFF({ categories: "Australian Shiraz, Red Wines" }), "glass");
     assert.equal(classifyMaterialFromOFF({ categories: "Bourbon Whiskey" }), "glass");
     assert.equal(classifyMaterialFromOFF({ categories: "Champagne & Prosecco" }), "glass");
     assert.equal(classifyMaterialFromOFF({ categories: "Agave Tequila" }), "glass");
 
-    // Signed-out / barcode QLD eligibility guard: only verified 150mL-3L eligible drinks credit +8c
+    // Signed-out / barcode QLD eligibility guard: only verified 150mL-3L eligible drinks credit +10c
     assert.equal(assessQldBarcodeEligibility(coke).status, "eligible");
     assert.equal(assessQldBarcodeEligibility(createUnknownContainer("9999999999999")).status, "unverified");
     assert.equal(
@@ -40,7 +40,7 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
         size_ml: 2000,
         material: "hdpe",
         weight_g: 40,
-        refund_cents: 8,
+        refund_cents: 10,
         source: "openfoodfacts",
         confidence: "high",
         sizeKnown: true,
@@ -56,7 +56,7 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
         size_ml: 50,
         material: "glass",
         weight_g: 100,
-        refund_cents: 8,
+        refund_cents: 10,
         source: "openfoodfacts",
         confidence: "high",
         sizeKnown: true,
@@ -71,7 +71,7 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
         size_ml: 375,
         material: "aluminium",
         weight_g: 14,
-        refund_cents: 8,
+        refund_cents: 10,
         source: "openfoodfacts",
         confidence: "medium",
         sizeKnown: false,
@@ -87,7 +87,7 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
         size_ml: 250,
         material: "liquid_paperboard",
         weight_g: 10,
-        refund_cents: 8,
+        refund_cents: 10,
         source: "openfoodfacts",
         confidence: "high",
         sizeKnown: true,
@@ -102,7 +102,7 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
         size_ml: 2000,
         material: "pet",
         weight_g: 42,
-        refund_cents: 8,
+        refund_cents: 10,
         source: "openfoodfacts",
         confidence: "high",
         sizeKnown: true,
@@ -117,7 +117,7 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
         size_ml: 1000,
         material: "liquid_paperboard",
         weight_g: 30,
-        refund_cents: 8,
+        refund_cents: 10,
         source: "openfoodfacts",
         confidence: "high",
         sizeKnown: true,
@@ -132,7 +132,7 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
         size_ml: 2000,
         material: "pet",
         weight_g: 42,
-        refund_cents: 8,
+        refund_cents: 10,
         source: "openfoodfacts",
         confidence: "high",
         sizeKnown: true,
@@ -147,7 +147,7 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
         size_ml: 2000,
         material: "pet",
         weight_g: 42,
-        refund_cents: 8,
+        refund_cents: 10,
         source: "openfoodfacts",
         confidence: "high",
         sizeKnown: true,
@@ -162,7 +162,7 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
         size_ml: 2000,
         material: "pet",
         weight_g: 42,
-        refund_cents: 8,
+        refund_cents: 10,
         source: "openfoodfacts",
         confidence: "high",
         sizeKnown: true,
@@ -177,7 +177,7 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
         size_ml: 1250,
         material: "glass",
         weight_g: 300,
-        refund_cents: 8,
+        refund_cents: 10,
         source: "openfoodfacts",
         confidence: "high",
         sizeKnown: true,
@@ -192,7 +192,7 @@ describe("Pass 44 — GoodSort#1 QLD wine/spirit eligibility, Photon dedup/ranki
         size_ml: 2000,
         material: "pet",
         weight_g: 42,
-        refund_cents: 8,
+        refund_cents: 10,
         source: "openfoodfacts",
         confidence: "high",
         sizeKnown: true,

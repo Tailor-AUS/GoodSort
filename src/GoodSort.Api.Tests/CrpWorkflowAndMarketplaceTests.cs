@@ -329,11 +329,11 @@ public class CrpWorkflowAndMarketplaceTests : IClassFixture<CrpWorkflowAndMarket
         Assert.Equal(HttpStatusCode.OK, settleRes.StatusCode);
         var settleJson = await settleRes.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("coex_crp", settleJson.GetProperty("settlementMode").GetString());
-        Assert.Equal(2400, settleJson.GetProperty("householdPayoutCents").GetInt32()); // 300 * 8¢ = $24.00
+        Assert.Equal(3000, settleJson.GetProperty("householdPayoutCents").GetInt32()); // 300 * 10¢ = $30.00
         Assert.Equal(0, settleJson.GetProperty("containerMafiaCents").GetInt32());     // Points-only referrals = $0.00 cash
         Assert.Equal(900, settleJson.GetProperty("actualPayoutCents").GetInt32());     // 300 *  3¢ =  $9.00
         Assert.Equal(54.12m, settleJson.GetProperty("grossRevenueDollars").GetDecimal()); // 300 * 18.04¢
-        Assert.Equal(21.12m, settleJson.GetProperty("netMarginDollars").GetDecimal());    // $54.12 - $24.00 - $9.00 (+7.04¢/can)
+        Assert.Equal(15.12m, settleJson.GetProperty("netMarginDollars").GetDecimal());    // $54.12 - $30.00 - $9.00 (+5.04¢/can)
 
         // 6. Sorter requests $20 PayID payout & Admin downloads NPP PayID CSV + inspects CRP Ledger
         var payIdReq = await sorter.Client.PostAsJsonAsync("/api/cashout/payid", new
@@ -366,7 +366,7 @@ public class CrpWorkflowAndMarketplaceTests : IClassFixture<CrpWorkflowAndMarket
         var initialPayout = await member.Client.GetFromJsonAsync<JsonElement>("/api/profiles/me/payout");
         Assert.False(initialPayout.GetProperty("hasPayoutDetails").GetBoolean());
 
-        // 2. Member scans a can BEFORE entering home address — earns 8¢ pending
+        // 2. Member scans a can BEFORE entering home address — earns 10¢ pending
         var scanRes = await member.Client.PostAsJsonAsync("/api/scans", new
         {
             userId = member.ProfileId,
@@ -376,7 +376,7 @@ public class CrpWorkflowAndMarketplaceTests : IClassFixture<CrpWorkflowAndMarket
         });
         Assert.Equal(HttpStatusCode.OK, scanRes.StatusCode);
         var scanJson = await scanRes.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal(8, scanJson.GetProperty("creditedCents").GetInt32());
+        Assert.Equal(10, scanJson.GetProperty("creditedCents").GetInt32());
 
         // 3. Invalid BSB is rejected cleanly
         var badPayout = await member.Client.PutAsJsonAsync("/api/profiles/me/payout", new
@@ -405,7 +405,7 @@ public class CrpWorkflowAndMarketplaceTests : IClassFixture<CrpWorkflowAndMarket
         Assert.Equal(HttpStatusCode.Created, createHh.StatusCode);
         var hhJson = await createHh.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(1, hhJson.GetProperty("pendingContainers").GetInt32());
-        Assert.Equal(8, hhJson.GetProperty("pendingValueCents").GetInt32());
+        Assert.Equal(10, hhJson.GetProperty("pendingValueCents").GetInt32());
         Assert.Equal("ANNERLEY", hhJson.GetProperty("suburb").GetString());
 
         var savePayId = await member.Client.PutAsJsonAsync("/api/profiles/me/payout", new

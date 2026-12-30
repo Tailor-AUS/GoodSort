@@ -14,10 +14,10 @@ namespace GoodSort.Api.Services;
 ///   = 18.04¢/container (1804 bp) gross COEX revenue
 ///
 /// Full-scale payout stack:
-///   -  8.00¢/container Sorter household payout
+///   -  10.00¢/container Sorter household payout
 ///   -  0.00¢/container Neighbour referral cash override (points-only: +100 PTS join, +1 PT/can)
 ///   -  3.00¢/container Suburb Runner collection payout
-///   = +7.04¢/container (+704 bp) net GoodSort margin.
+///   = +5.04¢/container (+504 bp) net GoodSort margin.
 /// </summary>
 public static class CrpSettlement
 {
@@ -29,8 +29,8 @@ public static class CrpSettlement
     public const decimal CoexHandlingFeeCents = CoexHandlingFeeBpPerContainer / 100m;
     public const decimal CoexGrossCents = CoexGrossBpPerContainer / 100m;
 
-    public const int CrpHouseholdCentsPerContainer = 8;
-    public const int PreCrpHouseholdCentsPerContainer = HouseholdCredit.CentsPerContainer; // 8¢
+    public const int CrpHouseholdCentsPerContainer = 10;
+    public const int PreCrpHouseholdCentsPerContainer = HouseholdCredit.CentsPerContainer; // 10¢
     public const int ContainerMafiaCentsPerContainer = HouseholdCredit.ReferralCommissionCentsPerContainer; // 0¢ (points-only)
     public const int CrpRunnerTargetCentsPerContainer = 3;
     public const decimal ProFormaNetMarginCents =
@@ -131,7 +131,7 @@ public static class CrpSettlement
         var totalPayoutCents = householdPayoutCents + containerMafiaCents + runnerPayoutCents;
         var netMarginBp = grossBp - (totalPayoutCents * 100L);
 
-        // Full-scale CRP pro-forma at 8¢ household + actual Mafia + actual runner payout
+        // Full-scale CRP pro-forma at 10¢ household + actual Mafia + actual runner payout
         // (never substitute a synthetic 3¢ runner rate when actual runner payout differs):
         var proFormaPayoutCents = (safeContainers * CrpHouseholdCentsPerContainer)
                                 + containerMafiaCents

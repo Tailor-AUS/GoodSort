@@ -30,7 +30,7 @@ Inside Xcode:
 5. Wait ~5–10 minutes for Apple processing, then add internal/external testers in **App Store Connect → TestFlight** (`ITSAppUsesNonExemptEncryption` is already set to `false` in `Info.plist`, so export compliance auto-clears).
 
 ## App Store Review Notes (Ready to Paste)
-- **What the app does:** Lets Brisbane households scan eligible Queensland drink containers (150mL–3L cans, plastic bottles, poppers, and glass wine/spirit bottles), sort them into 4 household bags, and earn an 8¢ private sorting credit once their suburb reaches 1,000 containers for a local pickup run.
+- **What the app does:** Lets Brisbane households scan eligible Queensland drink containers (150mL–3L cans, plastic bottles, poppers, and glass wine/spirit bottles), sort them into 4 household bags, and earn a 10¢ private sorting credit once their suburb reaches 1,000 containers for a local pickup run.
 - **Account / Login:** Passwordless 6-digit email OTP (no third-party social login required). Provide a dedicated Apple Reviewer test email or note that any email receives an instant 6-digit code.
 - **Permissions:**
   - *Camera:* Photographs and barcode-scans drink containers.

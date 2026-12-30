@@ -58,10 +58,10 @@ describe("Pass 49 — public marketing, suburb, flyer & guide on-demand alignmen
     assert.match(seo, /Tap Request Pickup when your bags are full/);
   });
 
-  it("locks app-version and SW_VERSION at 20261112-qa-pass54", () => {
+  it("locks app-version and SW_VERSION at 20261112-qa-pass55", () => {
     const layout = read("app/layout.tsx");
     const sw = read("public/sw.js");
-    assert.match(layout, /name="app-version"\s+content="20261112-qa-pass54"/);
-    assert.match(sw, /const SW_VERSION = "20261112-qa-pass54";/);
+    assert.match(layout, /name="app-version"\s+content="20261112-qa-pass55"/);
+    assert.match(sw, /const SW_VERSION = "20261112-qa-pass55";/);
   });
 });

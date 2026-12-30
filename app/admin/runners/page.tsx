@@ -613,7 +613,7 @@ export default function AdminRunnersPage() {
     ? Math.max(pricing.bronzeBonus, pricing.silverBonus, pricing.goldBonus, pricing.platinumBonus)
     : 0;
   const effectiveMaxCents = pricing ? pricing.ceilingCents + maxBonus : 0;
-  const baseMarginCents = pricing ? 10.04 - pricing.baseCents : 7.04;
+  const baseMarginCents = pricing ? 8.04 - pricing.baseCents : 5.04;
   const weightSum = pricing
     ? pricing.distanceEfficiencyWeight +
       pricing.binDensityWeight +
@@ -1205,7 +1205,7 @@ export default function AdminRunnersPage() {
                     </span>
                   </div>
                   <p className="text-sm font-bold">
-                    18.04¢ gross − 8.00¢ sorter − 0¢ referrals − {pricing.baseCents}¢ base runner ={" "}
+                    18.04¢ gross − 10.00¢ sorter − 0¢ referrals − {pricing.baseCents}¢ base runner ={" "}
                     <span className={baseMarginCents < 1 ? "text-red-400" : "text-emerald-400"}>
                       {baseMarginCents >= 0 ? "+" : ""}
                       {baseMarginCents.toFixed(2)}¢/can

@@ -164,9 +164,9 @@ export function inviteShareText(
   const place = suburb ? titleSuburb(suburb) : "our suburb";
   const count = opts?.containers ?? opts?.households;
   if (count != null && count > 0) {
-    return `${count.toLocaleString()} container${count === 1 ? "" : "s"} scanned around ${place} on The Good Sort. Earn an 8¢ sorting credit each — tap Request Pickup when your bags are full (no weekly bin schedule, 3 km pooling):`;
+    return `${count.toLocaleString()} container${count === 1 ? "" : "s"} scanned around ${place} on The Good Sort. Earn a 10¢ sorting credit each — tap Request Pickup when your bags are full (no weekly bin schedule, 3 km pooling):`;
   }
-  return `Scan eligible cans and bottles at home with The Good Sort in ${place}. Earn an 8¢ sorting credit each and tap Request Pickup whenever your bags are full (no weekly bin schedule, 3 km pooling):`;
+  return `Scan eligible cans and bottles at home with The Good Sort in ${place}. Earn a 10¢ sorting credit each and tap Request Pickup whenever your bags are full (no weekly bin schedule, 3 km pooling):`;
 }
 
 export function inviteMessage(url: string, suburb?: string | null, opts?: { dayName?: string | null; households?: number; containers?: number; needed?: number; live?: boolean }) {

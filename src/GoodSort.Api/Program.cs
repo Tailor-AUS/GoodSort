@@ -2099,7 +2099,7 @@ app.MapGet("/api/households/{id:guid}/next-pickup", async (HttpContext ctx, Guid
             ? "Active Good Sort run open for your area — leave your QR-tagged sorted bags on the kerb."
             : h.BinIsOut || adminStaged
                 ? "Pickup requested — pooling with nearby opted-in homes for the next local Runner dispatch."
-                : "No weekly bin schedule — scan containers for 8¢ and tap Request Pickup whenever your bags are full.",
+                : "No weekly bin schedule — scan containers for 10¢ and tap Request Pickup whenever your bags are full.",
     });
 }).RequireAuthorization();
 
@@ -4090,7 +4090,7 @@ app.MapGet("/api/admin/live-feed", async (int? minutes, int? limit, GoodSortDbCo
         "pickup_requested" => ("cta", "success", "Requested on-demand pickup"),
         "pickup_cancelled" => ("cta", "info", "Cancelled pickup request"),
         "points_swap_voted" => ("cta", "info", "Voted for points swap"),
-        "cash_payout_selected" => ("cta", "info", "Selected 8¢ cash payouts"),
+        "cash_payout_selected" => ("cta", "info", "Selected 10¢ cash payouts"),
         _ => ("page", "info", name.Replace('_', ' ')),
     };
 

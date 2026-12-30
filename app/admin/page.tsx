@@ -704,7 +704,7 @@ export default function AdminPage() {
                   COEX Secondary-Sorted CRP Settlement Ledger (18.04¢/can)
                 </p>
                 <p className="text-[14px] font-extrabold text-slate-900">
-                  10.00¢ COEX Refund + 8.04¢ Handling = 18.04¢ → {crpLedger.activeHouseholdRateCents}¢ Sorter · 0¢ Referrals (Points) · 3¢ Runner · +7.04¢ CRP Margin
+                  10.00¢ COEX Refund + 8.04¢ Handling = 18.04¢ → {crpLedger.activeHouseholdRateCents}¢ Sorter · 0¢ Referrals (Points) · 3¢ Runner · +5.04¢ CRP Margin
                 </p>
               </div>
               <span
@@ -714,7 +714,7 @@ export default function AdminPage() {
                     : "bg-amber-50 text-amber-800 border-amber-200"
                 }`}
               >
-                {crpLedger.crpActive ? "COEX CRP Active (8¢ Sorter)" : "CRP Building — Pre-CCA Mode (8¢ home sorter + pro-forma 18.04¢)"}
+                {crpLedger.crpActive ? "COEX CRP Active (10¢ Sorter)" : "CRP Building — Pre-CCA Mode (10¢ home sorter + pro-forma 18.04¢)"}
               </span>
             </div>
 
@@ -747,7 +747,7 @@ export default function AdminPage() {
                 <p className="text-lg font-display font-extrabold text-violet-800">
                   ${crpLedger.totals.proFormaCrpNetMarginDollars.toFixed(2)}
                 </p>
-                <p className="text-[10px] text-violet-700 uppercase tracking-wider">+7.04¢ Margin</p>
+                <p className="text-[10px] text-violet-700 uppercase tracking-wider">+5.04¢ Margin</p>
               </div>
             </div>
 

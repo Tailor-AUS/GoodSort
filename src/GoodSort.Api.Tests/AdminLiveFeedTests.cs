@@ -102,12 +102,12 @@ public class AdminLiveFeedTests : IClassFixture<AdminLiveFeedTests.Host>
                 Barcode = "PHOTO",
                 ContainerName = "Coca-Cola 375ml",
                 Material = "aluminium",
-                RefundCents = 8,
+                RefundCents = 10,
                 Status = "pending",
             });
             var prof = await db.Profiles.FindAsync(memberId);
             prof!.TotalContainers = 1;
-            prof.PendingCents = 8;
+            prof.PendingCents = 10;
             await db.SaveChangesAsync();
         }
 

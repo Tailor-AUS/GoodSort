@@ -50,7 +50,7 @@ export function DensityBoard() {
   if (state === "unavailable") {
     return (
       <p className="text-[13px] text-slate-400 mb-8">
-        Suburb activity loads when the API is reachable. Scan at home for 8¢ and tap Request Pickup whenever your bags are full — nearby opted-in homes within 3 km pool automatically for a local Runner.
+        Suburb activity loads when the API is reachable. Scan at home for 10¢ and tap Request Pickup whenever your bags are full — nearby opted-in homes within 3 km pool automatically for a local Runner.
       </p>
     );
   }

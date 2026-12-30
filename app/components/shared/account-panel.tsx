@@ -164,8 +164,8 @@ export function AccountPanel({ user, open, onClose, onRefresh }: AccountPanelPro
           {waiting ? (
             <p className="text-[13px] text-slate-500 mb-1">
               {householdMeta?.building
-                ? "Scan for 8¢. Common-area pickups are phase 2 — invite nearby houses to grow your 3 km pool."
-                : "Scan for 8¢. Tap Request Pickup when your bags are full — nearby opted-in homes within 3 km pool automatically for a local Runner."}
+                ? "Scan for 10¢. Common-area pickups are phase 2 — invite nearby houses to grow your 3 km pool."
+                : "Scan for 10¢. Tap Request Pickup when your bags are full — nearby opted-in homes within 3 km pool automatically for a local Runner."}
             </p>
           ) : (
             <>

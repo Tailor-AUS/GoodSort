@@ -134,8 +134,8 @@ export async function renderStoryCardPng(opts: {
     containers > 0 && typeof creditCents === "number" && creditCents > 0
       ? `${containers.toLocaleString()} cans · $${(creditCents / 100).toFixed(2)} credit`
       : containers > 0
-        ? `${containers.toLocaleString()} cans scanned · 8¢ each`
-        : "8¢ sorting credit per eligible can";
+        ? `${containers.toLocaleString()} cans scanned · 10¢ each`
+        : "10¢ sorting credit per eligible can";
 
   drawRoundedRect(ctx, 170, 520, 740, 88, 44);
   ctx.fillStyle = "rgba(16, 185, 129, 0.28)";
@@ -183,7 +183,7 @@ export async function renderStoryCardPng(opts: {
   ctx.fillStyle = "rgba(236, 253, 245, 0.85)";
   ctx.font = "500 24px system-ui, -apple-system, sans-serif";
   ctx.fillText(
-    "8¢ private sorting credit paid after pickup & depot verification",
+    "10¢ private sorting credit paid after pickup & depot verification",
     STORY_WIDTH / 2,
     1768,
   );

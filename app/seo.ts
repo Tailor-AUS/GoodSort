@@ -7,14 +7,14 @@ export const SITE_URL = (
 export const SITE_NAME = "The Good Sort";
 export const SITE_TITLE = "The Good Sort | Start scanning today in Brisbane";
 export const SITE_DESCRIPTION =
-  "Scan eligible cans and bottles in Brisbane. Earn 8¢ sorting credit each. Tap Request Pickup when your bags are full — no weekly bin schedule; nearby homes within 3 km pool for a local Runner.";
+  "Scan eligible cans and bottles in Brisbane. Earn 10¢ sorting credit each. Tap Request Pickup when your bags are full — no weekly bin schedule; nearby homes within 3 km pool for a local Runner.";
 
 export const SOCIAL_IMAGE = {
   url: "/images/og-thegoodsort.jpg",
   width: 1200,
   height: 630,
   type: "image/jpeg",
-  alt: "The Good Sort — four structured sorting totes in Brisbane for 8¢ container pickup",
+  alt: "The Good Sort — four structured sorting totes in Brisbane for 10¢ container pickup",
 };
 
 export const RUNNER_SOCIAL_IMAGE = {
@@ -30,7 +30,7 @@ export const GO_SOCIAL_IMAGE = {
   width: 1200,
   height: 630,
   type: "image/png",
-  alt: "The Good Sort Brisbane — Scan, sort, skip the depot. 8¢ sorting credit at your door.",
+  alt: "The Good Sort Brisbane — Scan, sort, skip the depot. 10¢ sorting credit at your door.",
 };
 
 export const seoKeywords = [
