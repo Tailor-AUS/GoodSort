@@ -269,7 +269,7 @@ function ScanPageContent() {
             refused: true,
           });
         } else {
-          const credited = saved.creditedCents ?? 8;
+          const credited = saved.creditedCents ?? 10;
           triggerHaptic(18);
           track("scan_barcode_ok");
           trackScanCredited();
@@ -327,7 +327,7 @@ function ScanPageContent() {
         barcode: cleaned,
       }]);
       setScanToken(null);
-      setQuotedCents(8);
+      setQuotedCents(10);
       setApiError(false);
       setConfirmRefusal(false);
       setAiMessage(`Barcode ${cleaned} matched — place into your ${guide.bagName} (${guide.label}).`);
@@ -831,11 +831,11 @@ function ScanPageContent() {
         setStep("results");
         return;
       }
-      setConfirmedCents(saved.creditedCents ?? quotedCents ?? 8);
+      setConfirmedCents(saved.creditedCents ?? quotedCents ?? 10);
       trackScanCredited();
       setStep("done");
     } catch {
-      setConfirmedCents(8);
+      setConfirmedCents(10);
       trackScanCredited();
       setStep("done");
     } finally {
@@ -940,7 +940,7 @@ function ScanPageContent() {
       }
       const data = await res.json().catch(() => ({} as { totalCents?: number; totalContainers?: number }));
       const addedCount = typeof data.totalContainers === "number" ? data.totalContainers : total;
-      const addedCents = typeof data.totalCents === "number" ? data.totalCents : (quotedCents ?? addedCount * 8);
+      const addedCents = typeof data.totalCents === "number" ? data.totalCents : (quotedCents ?? addedCount * 10);
       const firstGuide = streamGuideForMaterial(eligible[0].material, eligible[0].name);
       triggerHaptic(18);
       trackScanCredited();
@@ -1136,7 +1136,7 @@ function ScanPageContent() {
 
   // Done
   if (step === "done") {
-    const currentEarned = confirmedCents ?? quotedCents ?? totalItems * 8;
+    const currentEarned = confirmedCents ?? quotedCents ?? totalItems * 10;
     const earnedCents = sessionBatch.cents + currentEarned;
     const combinedItems = sessionBatch.count + totalItems;
     void hasHousehold;
@@ -1197,8 +1197,8 @@ function ScanPageContent() {
     const eligible = results.filter((r) => r.eligible);
     const ineligible = results.filter((r) => !r.eligible);
     const total = eligible.reduce((s, r) => s + r.count, 0);
-    const displayCents = quotedCents ?? total * 8;
-    const isBonusRate = total > 0 && displayCents > total * 8;
+    const displayCents = quotedCents ?? total * 10;
+    const isBonusRate = total > 0 && displayCents > total * 10;
     const isServerRefusal = apiError && confirmRefusal && Boolean(aiMessage);
 
     return (
